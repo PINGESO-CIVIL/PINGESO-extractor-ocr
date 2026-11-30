@@ -9,6 +9,8 @@ RUN npm run build
 
 # Etapa 2: Producción (Nginx)
 FROM nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS production-stage
+USER 0:0
+RUN apk upgrade --no-cache
 COPY --from=build-stage --chown=101:101 /app/dist /usr/share/nginx/html
 COPY --chown=101:101 apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 USER 101:101
