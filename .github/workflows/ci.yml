@@ -1,8 +1,8 @@
 name: ci
+# Modificado temporalmente para ejecutar los checks en cada push a cualquier rama
+# (incluso antes de abrir un PR) y evitar ejecuciones duplicadas con pull_request.
 on:
-  pull_request:
   push:
-    branches: [main]
 
 permissions:
   contents: read
