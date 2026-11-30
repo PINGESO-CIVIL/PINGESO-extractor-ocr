@@ -1,22 +1,23 @@
-FROM golang:1.26-alpine AS build
+# syntax=docker/dockerfile:1.7
+FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23@sha256:78e7f1e419545bc4b8b5ee8a40a99ddb5df1216d38681dbab2eeb1fdb2427f43 AS build
 
-WORKDIR /app
-
-# Copiar archivos de dependencias desde apps/api
+WORKDIR /src
 COPY apps/api/go.mod apps/api/go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
-# Copiar el código fuente y compilar
 COPY apps/api/ ./
-RUN CGO_ENABLED=0 go build -o /app/main .
+ARG TARGETOS TARGETARCH VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -buildvcs=false -trimpath \
+    -ldflags="-s -w -X main.version=$VERSION" \
+    -o /out/extractor-ocr .
 
-# Runtime ligero
-FROM alpine:3.21
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
 WORKDIR /app
-RUN apk update && apk upgrade --no-cache && \
-    addgroup -S nonroot -g 10001 && adduser -S nonroot -G nonroot -u 10001
-COPY --from=build --chown=10001:10001 /app/main /app/main
+COPY --from=build --chown=nonroot:nonroot /out/extractor-ocr /app/extractor-ocr
 
-USER 10001:10001
+USER nonroot:nonroot
 EXPOSE 8080
-CMD ["/app/main"]
+ENTRYPOINT ["/app/extractor-ocr"]
