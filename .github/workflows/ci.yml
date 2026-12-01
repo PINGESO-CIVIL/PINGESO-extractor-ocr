@@ -1,8 +1,7 @@
 name: ci
 on:
-  pull_request:
   push:
-    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -18,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -49,16 +48,24 @@ jobs:
           cd ../..
           sed -i 's|extractor-ocr/|apps/api/|g' coverage.out
       - name: Sanitizar variables SonarQube
+        id: sonar
         run: |
           CLEAN_URL=$(echo "${{ secrets.SONAR_HOST_URL }}" | tr -d '[:space:]')
           CLEAN_TOKEN=$(echo "${{ secrets.SONAR_TOKEN }}" | tr -d '[:space:]')
           echo "SONAR_HOST_URL=$CLEAN_URL" >> "$GITHUB_ENV"
           echo "SONAR_TOKEN=$CLEAN_TOKEN" >> "$GITHUB_ENV"
+          if [ -n "$CLEAN_URL" ] && [ -n "$CLEAN_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
+        if: steps.sonar.outputs.enabled == 'true'
         env:
           SONAR_TOKEN: ${{ env.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ env.SONAR_HOST_URL }}
       - uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
+        if: steps.sonar.outputs.enabled == 'true'
         env:
           SONAR_TOKEN: ${{ env.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ env.SONAR_HOST_URL }}
@@ -76,9 +83,9 @@ jobs:
         run: docker run --rm -v ${{ github.workspace }}:/path zricethezav/gitleaks:v8.30.1 detect --source="/path" --verbose --redact
       - name: Govulncheck
         run: cd apps/api && go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} ./...
-        continue-on-error: true
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0 (hadolint v2.15.1)
         with: { recursive: true, failure-threshold: error }
+      - run: mkdir -p trivy-reports
       - uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with:
           version: ${{ env.TRIVY_VERSION }}
@@ -86,7 +93,16 @@ jobs:
           scanners: vuln,misconfig,secret
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          skip-dirs: trivy-reports
+          format: json
+          output: trivy-reports/fs-report.json
           exit-code: "1"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: trivy-filesystem-report
+          path: trivy-reports/fs-report.json
+          if-no-files-found: warn
 
   imagen:
     needs: [seguridad]
@@ -95,8 +111,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build --pull -f apps/api/Dockerfile --build-arg VERSION=${GITHUB_SHA::7} -t api:ci .
       - run: docker build --pull -f apps/web/Dockerfile -t web:ci .
+      - run: mkdir -p trivy-reports
       - uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { version: "${{ env.TRIVY_VERSION }}", image-ref: api:ci, severity: "HIGH,CRITICAL", ignore-unfixed: true, exit-code: "1" }
+        with: { version: "${{ env.TRIVY_VERSION }}", image-ref: api:ci, severity: "HIGH,CRITICAL", ignore-unfixed: true, format: json, output: trivy-reports/api-image-report.json, exit-code: "1" }
       - uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { version: "${{ env.TRIVY_VERSION }}", image-ref: web:ci, severity: "HIGH,CRITICAL", ignore-unfixed: true, exit-code: "1" }
+        with: { version: "${{ env.TRIVY_VERSION }}", image-ref: web:ci, severity: "HIGH,CRITICAL", ignore-unfixed: true, format: json, output: trivy-reports/web-image-report.json, exit-code: "1" }
       - run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock goodwithtech/dockle:${DOCKLE_VERSION} --exit-code 1 --exit-level warn api:ci
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: trivy-image-reports
+          path: trivy-reports/*-image-report.json
+          if-no-files-found: warn

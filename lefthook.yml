@@ -3,8 +3,7 @@ pre-commit:
   commands:
     go-fmt:
       glob: "*.go"
-      run: cd apps/api && gofmt -w . && go vet ./...
-      stage_fixed: true
+      run: cd apps/api && test -z "$(gofmt -l .)" && go vet ./...
     secretos:
       run: gitleaks protect --staged --redact --no-banner
 
