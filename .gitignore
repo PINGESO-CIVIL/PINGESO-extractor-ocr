@@ -2,3 +2,4 @@ coverage.out
 .scannerwork/
 .env
 material/
+trivy-reports/

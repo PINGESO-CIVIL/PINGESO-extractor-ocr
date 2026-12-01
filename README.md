@@ -35,7 +35,7 @@ extractor-ocr/
 │   │   │   ├── tarea.go              # Modelos de datos
 │   │   │   └── tarea_test.go         # Pruebas de estructura y parseo de datos
 │   │   ├── Dockerfile                # Multi-stage build con usuario no-root numérico (10001:10001)
-│   │   ├── go.mod                    # Módulos Go (Go 1.26.0 + toolchain go1.26.10, pgx v5.10.0)
+│   │   ├── go.mod                    # Módulos Go (Go 1.26.0 + toolchain go1.26.5, pgx v5.10.0)
 │   │   ├── go.sum                    # Checksums verificados de dependencias
 │   │   ├── main.go                   # Punto de entrada de la API (/healthz, /readyz, /api/v1/...)
 │   │   └── main_test.go              # Pruebas de liveness, readiness y enrutamiento
@@ -68,7 +68,7 @@ extractor-ocr/
 
 | Componente | Tecnología / Versión | Consideraciones del Estándar DAS |
 | :--- | :--- | :--- |
-| **Backend** | Go `1.26.10` | `go 1.26.0` con `toolchain go1.26.10` para subsanar vulnerabilidades de la biblioteca estándar (`crypto/x509` y `net/http`). |
+| **Backend** | Go `1.26.5` | `go 1.26.0` con `toolchain go1.26.5`, según la versión fijada en el DAS. |
 | **Driver BD** | `github.com/jackc/pgx/v5` `v5.10.0` | Versión exacta exigida en la pauta oficial, libre de vulnerabilidades críticas. |
 | **Frontend** | Vue 3 + Vite | Servido mediante Nginx en contenedor no privilegiado (`UID 101:101`) en puerto interno `8080` (expuesto en `5150`). |
 | **Base de Datos** | PostgreSQL `17-alpine` | Contenedor aislado en Compose con healthcheck `pg_isready` y base de datos `extractor_ocr`. |
@@ -142,6 +142,8 @@ flowchart LR
 Puedes ejecutar los mismos análisis de CI en tu máquina usando Docker:
 
 ```bash
+mkdir -p trivy-reports
+
 # A. Escaneo del Sistema de Archivos (fs)
 docker run --rm \
   -v /var/run/docker.sock:/var/run/docker.sock \
@@ -151,6 +153,9 @@ docker run --rm \
   --scanners vuln,misconfig,secret \
   --severity HIGH,CRITICAL \
   --ignore-unfixed \
+  --skip-dirs trivy-reports \
+  --format json \
+  --output trivy-reports/fs-report.json \
   --exit-code 1 \
   .
 
@@ -163,9 +168,13 @@ docker run --rm \
   aquasec/trivy:0.76.1 image \
   --severity HIGH,CRITICAL \
   --ignore-unfixed \
+  --format json \
+  --output trivy-reports/api-image-report.json \
   --exit-code 1 \
   api:local
 ```
+
+Los reportes locales se guardan en `trivy-reports/` y no se incluyen en Git. En CI, se pueden descargar desde los artefactos de la ejecución: `trivy-filesystem-report` y `trivy-image-reports`.
 
 ---
 
