@@ -3,3 +3,4 @@ coverage.out
 .env
 material/
 trivy-reports/
+node_modules/

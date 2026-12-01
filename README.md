@@ -3,8 +3,8 @@
 Repositorio base del microservicio **Extractor OCR** correspondiente al **Paquete de Trabajo 5 (PT5)**, siguiendo los lineamientos técnicos del curso **DAS (Desarrollo de Microservicios)**.
 
 ### Enlaces de Evidencia
-* **Pipeline de CI (GitHub Actions):** Enlace a GitHub Actions del repositorio
-* **Panel de SonarQube:** [http://localhost:9000/dashboard?id=extractor-ocr](http://localhost:9000/dashboard?id=extractor-ocr) (Clave del proyecto: `extractor-ocr`)
+* **Pipeline de CI (GitHub Actions):** [GitHub Actions — extractor-ocr](https://github.com/PINGESO-CIVIL/PINGESO-extractor-ocr/actions)
+* **Panel de SonarQube (instancia local):** [http://localhost:9000/dashboard?id=extractor-ocr](http://localhost:9000/dashboard?id=extractor-ocr) (Clave del proyecto: `extractor-ocr`)
 
 ---
 
@@ -34,8 +34,8 @@ extractor-ocr/
 │   │   ├── models/                   # Estructuras de datos nativas
 │   │   │   ├── tarea.go              # Modelos de datos
 │   │   │   └── tarea_test.go         # Pruebas de estructura y parseo de datos
-│   │   ├── Dockerfile                # Multi-stage build con usuario no-root numérico (10001:10001)
-│   │   ├── go.mod                    # Módulos Go (Go 1.26.0 + toolchain go1.26.5, pgx v5.10.0)
+│   │   ├── Dockerfile                # Multi-stage build con distroless (USER nonroot:nonroot)
+│   │   ├── go.mod                    # Módulos Go (Go 1.26.0 + toolchain go1.26.11, pgx v5.10.0)
 │   │   ├── go.sum                    # Checksums verificados de dependencias
 │   │   ├── main.go                   # Punto de entrada de la API (/healthz, /readyz, /api/v1/...)
 │   │   └── main_test.go              # Pruebas de liveness, readiness y enrutamiento
@@ -43,8 +43,7 @@ extractor-ocr/
 │       ├── src/                      # Componentes Vue y estilos
 │       ├── Dockerfile                # Multi-stage build con nginx-unprivileged (USER 101:101)
 │       ├── nginx.conf                # Configuración Nginx escuchando en puerto 8080
-│       ├── package.json              # Dependencias y scripts de frontend
-│       └── package-lock.json         # Lockfile de dependencias npm
+│       └── package.json              # Dependencias y scripts de frontend
 ├── contracts/
 │   └── openapi.yaml                  # Contrato OpenAPI 3.1 publicado (API-First, con /healthz y /readyz)
 ├── docs/
@@ -68,13 +67,13 @@ extractor-ocr/
 
 | Componente | Tecnología / Versión | Consideraciones del Estándar DAS |
 | :--- | :--- | :--- |
-| **Backend** | Go `1.26.5` | `go 1.26.0` con `toolchain go1.26.5`, según la versión fijada en el DAS. |
+| **Backend** | Go `1.26.11` | `go 1.26.0` con `toolchain go1.26.11` para incorporar las correcciones de seguridad. |
 | **Driver BD** | `github.com/jackc/pgx/v5` `v5.10.0` | Versión exacta exigida en la pauta oficial, libre de vulnerabilidades críticas. |
-| **Frontend** | Vue 3 + Vite | Servido mediante Nginx en contenedor no privilegiado (`UID 101:101`) en puerto interno `8080` (expuesto en `5150`). |
-| **Base de Datos** | PostgreSQL `17-alpine` | Contenedor aislado en Compose con healthcheck `pg_isready` y base de datos `extractor_ocr`. |
+| **Frontend** | Vue 3 + Vite + pnpm `10.13.1` | Servido mediante Nginx en contenedor no privilegiado (`UID 101:101`) en puerto interno `8080` (expuesto en `5150`). |
+| **Base de Datos** | PostgreSQL `17.11` | Contenedor aislado en Compose con healthcheck `pg_isready` y base de datos `extractor_ocr`. |
 | **Contrato** | OpenAPI `3.1.0` | Especificación estricta de rutas, parámetros, respuestas de error RFC 9457 y endpoints `/healthz` y `/readyz`. |
 | **Observabilidad** | Healthchecks nativos | `GET /healthz` (liveness del proceso) y `GET /readyz` (readiness verificando conexión activa a PostgreSQL). |
-| **Contenedores** | Docker Multi-Stage | Puertos internos siempre en `8080`. Imágenes ejecutadas con usuarios sin privilegios (`UID 10001:10001` y `UID 101:101`). |
+| **Contenedores** | Docker Multi-Stage | Puertos internos siempre en `8080`. Imágenes ejecutadas con usuarios sin privilegios (`nonroot:nonroot` en API distroless y `UID 101:101` en Web). |
 | **Puertos Grupo 5** | `5150` (Web) / `5151` (API) | Convención de puertos locales `51N0` y `51N1` para el servicio $N=5$. |
 | **Resiliencia** | Modos de Falla | Matriz documentada en [`docs/modos-de-falla.md`](docs/modos-de-falla.md) con timeouts explícitos de 5s. |
 
