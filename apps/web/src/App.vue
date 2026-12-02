@@ -1,9 +1,9 @@
 <script setup>
-import ListaTareas from './components/ListaTareas.vue'
+import ExtraccionesView from './features/extracciones/views/ExtraccionesView.vue'
 </script>
 
 <template>
   <main>
-    <ListaTareas />
+    <ExtraccionesView />
   </main>
 </template>
