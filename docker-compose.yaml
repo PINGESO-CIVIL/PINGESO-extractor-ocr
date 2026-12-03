@@ -9,7 +9,7 @@ services:
       - POSTGRES_PASSWORD=postgres
       - POSTGRES_DB=extractor_ocr
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: extractor-ocr-api:local
+    image: extractor-ocr-migrate:local
     container_name: extractor_ocr_migrate
     entrypoint: ["/app/migrate"]
     environment:
@@ -47,11 +47,14 @@ services:
       - FRONTEND_URL=http://localhost:5150
       # Solo desarrollo local: sin login. La API lo rechaza si API_ENV no es dev.
       - AUTH_DEV_BYPASS=true
+      - BOVEDA_URL=http://prism-pt7:4010
     depends_on:
       extractor-ocr-db:
         condition: service_healthy
       extractor-ocr-migrate:
         condition: service_completed_successfully
+      prism-pt7:
+        condition: service_started
 
   extractor-ocr-frontend:
     build:
@@ -62,6 +65,18 @@ services:
       - "127.0.0.1:5150:8080"
     depends_on:
       - extractor-ocr-backend
+  prism-pt7:
+    image: stoplight/prism:4
+    container_name: extractor_ocr_prism_pt7
+    command:
+      - mock
+      - -h
+      - 0.0.0.0
+      - /tmp/boveda.yaml
+    volumes:
+      - ./contracts/externos/boveda.yaml:/tmp/boveda.yaml:ro
+    ports:
+      - "127.0.0.1:4010:4010"
 
 volumes:
   postgres_data:
