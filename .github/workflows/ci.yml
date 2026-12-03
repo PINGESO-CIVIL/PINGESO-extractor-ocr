@@ -39,14 +39,42 @@ jobs:
           go-version-file: apps/api/go.mod
           cache-dependency-path: apps/api/go.sum
       - run: cd apps/api && go mod verify
+      - name: Instalar Tesseract (el OCR real se ejecuta en las pruebas)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa
+      - name: Contrato sincronizado (tipos TS y copia embebida en la API)
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm codegen
+          git diff --exit-code apps/web/src/api/generated/
+          diff contracts/openapi.yaml apps/api/internal/docs/openapi.yaml
+      - name: Verificar compatibilidad del contrato contra main
+        run: |
+          mkdir -p "$RUNNER_TEMP/oasdiff-bin"
+          GOBIN="$RUNNER_TEMP/oasdiff-bin" go install github.com/oasdiff/oasdiff@${OASDIFF_VERSION}
+          git show origin/main:contracts/openapi.yaml > "$RUNNER_TEMP/openapi-main.yaml"
+          "$RUNNER_TEMP/oasdiff-bin/oasdiff" breaking "$RUNNER_TEMP/openapi-main.yaml" contracts/openapi.yaml
+      - name: Código sqlc sin desfase
+        run: |
+          docker run --rm -v "$PWD/apps/api:/src" -w /src sqlc/sqlc:1.30.0 generate
+          git diff --exit-code apps/api/internal/repository/
       - name: Ejecutar pruebas y generar cobertura
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/extractor_ocr?sslmode=disable
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/extractor_ocr?sslmode=disable
         run: |
           cd apps/api
-          go test -v -coverprofile=../../coverage.out ./...
+          go vet ./...
+          go test -v -coverpkg=./... -coverprofile=../../coverage.out ./...
           cd ../..
           sed -i 's|extractor-ocr/|apps/api/|g' coverage.out
+      - name: Pruebas con otra zona horaria (lógica de fechas)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/extractor_ocr?sslmode=disable
+        run: |
+          cd apps/api
+          TZ=UTC go test -count=1 ./...
+          TZ=Pacific/Auckland go test -count=1 ./...
       - name: Sanitizar variables SonarQube
         id: sonar
         run: |

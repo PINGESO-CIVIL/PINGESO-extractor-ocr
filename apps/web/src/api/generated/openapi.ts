@@ -100,13 +100,21 @@ export interface paths {
         };
         /**
          * Lista el historial de extracciones OCR
-         * @description Retorna un listado de extracciones procesadas. Permite filtrar por estado.
+         * @description Retorna extracciones de la más reciente a la más antigua. Permite filtrar por estado y por rango de fechas, y paginar.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description Filtra por estado de procesamiento */
                     estado?: "procesando" | "completado" | "fallido";
+                    /** @description Incluye extracciones creadas desde esta fecha-hora (RFC 3339, inclusive) */
+                    desde?: string;
+                    /** @description Incluye extracciones creadas hasta esta fecha-hora (RFC 3339, inclusive) */
+                    hasta?: string;
+                    /** @description Cantidad máxima de resultados */
+                    limite?: number;
+                    /** @description Cantidad de resultados a omitir (paginación) */
+                    desplazamiento?: number;
                 };
                 header?: never;
                 path?: never;
@@ -117,24 +125,41 @@ export interface paths {
                 /** @description Lista de extracciones obtenida exitosamente */
                 200: {
                     headers: {
+                        "X-Request-Id": components["headers"]["XRequestId"];
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": components["schemas"]["ExtraccionResponse"][];
                     };
                 };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
                 500: components["responses"]["InternalServerError"];
             };
         };
         put?: never;
         /**
          * Solicita una extracción OCR a partir de una imagen
-         * @description Recibe un archivo de imagen digitalizada o referencia para procesar y retornar el texto extraído en formato JSON.
+         * @description Recibe una imagen digitalizada (campo `imagen`) o una referencia a un documento de la Bóveda
+         *     Documental (`documento_id`) y retorna el texto extraído. Se debe enviar al menos uno de los dos.
+         *
+         *     Cuando se envía `documento_id` el servicio descarga la imagen de la Bóveda (si no se adjuntó una)
+         *     y le envía el resultado; la extracción solo queda `completado` si la Bóveda confirma el envío.
+         *     En ese caso `Idempotency-Key` es obligatoria.
          */
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /**
+                     * @description Clave que hace segura la repetición de la petición. Obligatoria cuando se envía `documento_id`
+                     *     (la operación modifica datos en la Bóveda). Repetir la misma clave con la misma petición devuelve
+                     *     la extracción original; con una petición distinta responde 422; mientras la primera sigue en
+                     *     proceso responde 409.
+                     */
+                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -145,7 +170,7 @@ export interface paths {
                          * Format: binary
                          * @description Archivo de imagen (PNG, JPEG, TIFF, WEBP, máx 10 MB)
                          */
-                        imagen: string;
+                        imagen?: string;
                         /**
                          * Format: uuid
                          * @description Identificador UUID opcional del documento en Bóveda Documental (PT7)
@@ -155,9 +180,14 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Extracción realizada exitosamente */
+                /** @description Extracción realizada exitosamente (o repetición idempotente de una anterior) */
                 201: {
                     headers: {
+                        /** @description URL de la extracción creada */
+                        Location?: string;
+                        /** @description `true` si la respuesta corresponde a una petición anterior con la misma Idempotency-Key */
+                        "Idempotent-Replayed"?: "true";
+                        "X-Request-Id": components["headers"]["XRequestId"];
                         [name: string]: unknown;
                     };
                     content: {
@@ -165,10 +195,16 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                409: components["responses"]["Conflict"];
                 413: components["responses"]["PayloadTooLarge"];
                 415: components["responses"]["UnsupportedMediaType"];
                 422: components["responses"]["UnprocessableEntity"];
                 500: components["responses"]["InternalServerError"];
+                502: components["responses"]["BadGateway"];
+                503: components["responses"]["ServiceUnavailable"];
+                504: components["responses"]["GatewayTimeout"];
             };
         };
         delete?: never;
@@ -200,12 +236,16 @@ export interface paths {
                 /** @description Detalle de la extracción encontrado */
                 200: {
                     headers: {
+                        "X-Request-Id": components["headers"]["XRequestId"];
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": components["schemas"]["ExtraccionResponse"];
                     };
                 };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
                 500: components["responses"]["InternalServerError"];
             };
@@ -242,7 +282,8 @@ export interface components {
             estado: "procesando" | "completado" | "fallido";
             /**
              * @description Texto consolidado obtenido por el motor OCR
-             * @example Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.
+             * @example FACTURA ELECTRONICA 1234
+             *     TOTAL A PAGAR 15990 CLP
              */
             texto_extraido: string;
             /**
@@ -251,24 +292,36 @@ export interface components {
              * @example 0.95
              */
             confianza_promedio?: number;
-            /** @description Bloques o fragmentos de texto detectados */
-            bloques?: components["schemas"]["BloqueTexto"][];
+            /** @description Líneas de texto detectadas */
+            bloques: components["schemas"]["BloqueTexto"][];
+            /**
+             * @description Causa del fallo cuando el estado es `fallido`
+             * @example tiempo de procesamiento OCR agotado
+             */
+            motivo_fallo?: string | null;
             /**
              * Format: date-time
+             * @description Instante de creación en UTC
              * @example 2026-11-23T19:00:00Z
              */
             fecha_creacion: string;
         };
         BloqueTexto: {
             /** @example 1 */
-            linea?: number;
-            /** @example Lorem ipsum dolor sit amet */
-            texto?: string;
+            linea: number;
+            /** @example FACTURA ELECTRONICA 1234 */
+            texto: string;
             /**
              * Format: float
              * @example 0.98
              */
-            confianza?: number;
+            confianza: number;
+        };
+        ErrorCampo: {
+            /** @example estado */
+            campo: string;
+            /** @example debe ser procesando, completado o fallido */
+            mensaje: string;
         };
         ProblemDetails: {
             /**
@@ -282,11 +335,15 @@ export interface components {
             status: number;
             /** @example El archivo enviado no posee un formato de imagen compatible. */
             detail?: string;
-            /**
-             * Format: uri
-             * @example /api/v1/extracciones
-             */
+            /** @example /api/v1/extracciones */
             instance?: string;
+            /**
+             * @description Identificador de correlación, para buscar la petición en los logs
+             * @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+             */
+            request_id?: string;
+            /** @description Errores de validación por campo (solo en 400) */
+            errores?: components["schemas"]["ErrorCampo"][];
         };
     };
     responses: {
@@ -299,8 +356,35 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetails"];
             };
         };
+        /** @description Falta el token o es inválido/expirado (RFC 9457) */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
+        /** @description El rol del usuario no tiene el permiso requerido (RFC 9457) */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
         /** @description Recurso no encontrado (RFC 9457) */
         NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
+        /** @description Una petición con la misma Idempotency-Key aún se está procesando (RFC 9457) */
+        Conflict: {
             headers: {
                 [name: string]: unknown;
             };
@@ -326,7 +410,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetails"];
             };
         };
-        /** @description Imagen corrupta o ilegible para el motor OCR */
+        /** @description Imagen corrupta o ilegible, o Idempotency-Key reutilizada con otra petición (RFC 9457) */
         UnprocessableEntity: {
             headers: {
                 [name: string]: unknown;
@@ -344,13 +428,50 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetails"];
             };
         };
+        /** @description La Bóveda Documental respondió con un error inesperado (RFC 9457) */
+        BadGateway: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
+        /** @description La Bóveda Documental no está disponible o no respondió a tiempo (RFC 9457) */
+        ServiceUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
+        /** @description El procesamiento OCR excedió el tiempo máximo (RFC 9457) */
+        GatewayTimeout: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ProblemDetails"];
+            };
+        };
     };
     parameters: {
         /** @description Identificador UUID de la extracción */
         ExtraccionId: string;
+        /**
+         * @description Clave que hace segura la repetición de la petición. Obligatoria cuando se envía `documento_id`
+         *     (la operación modifica datos en la Bóveda). Repetir la misma clave con la misma petición devuelve
+         *     la extracción original; con una petición distinta responde 422; mientras la primera sigue en
+         *     proceso responde 409.
+         */
+        IdempotencyKey: string;
     };
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description Identificador de correlación de la petición (se reutiliza el recibido si es válido). */
+        XRequestId: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
