@@ -3,7 +3,7 @@ pre-commit:
   commands:
     go-fmt:
       glob: "*.go"
-      run: cd apps/api && test -z "$(gofmt -l .)" && go vet ./...
+      run: bash apps/api/scripts/check-go.sh
     secretos:
       run: gitleaks protect --staged --redact --no-banner
 
