@@ -1,4 +1,3 @@
-
 <template>
   <section class="extraccion-upload">
     <h2>Enviar documento</h2>
