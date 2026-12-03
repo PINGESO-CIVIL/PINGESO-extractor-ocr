@@ -48,6 +48,12 @@ jobs:
           pnpm codegen
           git diff --exit-code apps/web/src/api/generated/
           diff contracts/openapi.yaml apps/api/internal/docs/openapi.yaml
+      - name: Verificar compatibilidad del contrato contra main
+        run: |
+          mkdir -p "$RUNNER_TEMP/oasdiff-bin"
+          GOBIN="$RUNNER_TEMP/oasdiff-bin" go install github.com/oasdiff/oasdiff@${OASDIFF_VERSION}
+          git show origin/main:contracts/openapi.yaml > "$RUNNER_TEMP/openapi-main.yaml"
+          "$RUNNER_TEMP/oasdiff-bin/oasdiff" breaking "$RUNNER_TEMP/openapi-main.yaml" contracts/openapi.yaml
       - name: Código sqlc sin desfase
         run: |
           docker run --rm -v "$PWD/apps/api:/src" -w /src sqlc/sqlc:1.30.0 generate
