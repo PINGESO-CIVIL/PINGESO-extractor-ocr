@@ -5,6 +5,7 @@ package boveda
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -95,25 +96,45 @@ func (c *Cliente) Descargar(ctx context.Context, actor domain.Actor, id uuid.UUI
 		}
 		return Documento{}, errEstado(resp.StatusCode)
 	}
-	if c.MaxBytes > 0 && resp.ContentLength > c.MaxBytes {
-		return Documento{}, domain.Nuevo(domain.TipoTamanoExcedido, "El documento de la Bóveda excede el tamaño máximo permitido.")
+
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return Documento{}, domain.Nuevo(domain.TipoDependencia, "La Bóveda devolvió un tipo de contenido inesperado.")
 	}
+
 	lim := c.MaxBytes
 	if lim <= 0 {
 		lim = 10 << 20
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, lim+1))
+	maxJSON := int64(base64.StdEncoding.EncodedLen(int(lim))) + 1024
+	if resp.ContentLength > maxJSON {
+		return Documento{}, domain.Nuevo(domain.TipoTamanoExcedido, "El documento de la Bóveda excede el tamaño máximo permitido.")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJSON+1))
 	if err != nil {
 		return Documento{}, errTransporte(err)
 	}
-	if int64(len(b)) > lim {
+	if int64(len(body)) > maxJSON {
 		return Documento{}, domain.Nuevo(domain.TipoTamanoExcedido, "El documento de la Bóveda excede el tamaño máximo permitido.")
 	}
+
+	var encoded string
+	if err := json.Unmarshal(body, &encoded); err != nil {
+		return Documento{}, domain.Envolver(domain.TipoDependencia, "La Bóveda devolvió un contenido inválido.", err)
+	}
+	contenido, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return Documento{}, domain.Envolver(domain.TipoDependencia, "La Bóveda devolvió un contenido inválido.", err)
+	}
+	if int64(len(contenido)) > lim {
+		return Documento{}, domain.Nuevo(domain.TipoTamanoExcedido, "El documento de la Bóveda excede el tamaño máximo permitido.")
+	}
+
 	nombre := "documento-" + id.String()
 	if _, p, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); err == nil && p["filename"] != "" {
 		nombre = p["filename"]
 	}
-	return Documento{Contenido: b, Nombre: nombre}, nil
+	return Documento{Contenido: contenido, Nombre: nombre}, nil
 }
 
 type bloqueJSON struct {
