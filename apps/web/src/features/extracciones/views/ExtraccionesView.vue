@@ -1,4 +1,3 @@
-
 <script setup>
 import ExtraccionUpload from '../components/ExtraccionUpload.vue'
 import ExtraccionesList from '../components/ExtraccionesList.vue'
