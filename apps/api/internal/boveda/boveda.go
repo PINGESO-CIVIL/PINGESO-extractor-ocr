@@ -1,0 +1,179 @@
+// Package boveda es el cliente HTTP de la Bóveda Documental.
+// Reenvía el JWT del usuario y el X-Request-Id, y siempre usa un timeout explícito.
+package boveda
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"extractor-ocr/internal/domain"
+)
+
+// Servicio es lo que el service necesita de la Bóveda.
+type Servicio interface {
+	// Descargar obtiene el contenido binario de un documento por referencia.
+	Descargar(ctx context.Context, actor domain.Actor, id uuid.UUID) (Documento, error)
+	// EnviarResultado adjunta el resultado OCR al documento. claveIdem hace segura la repetición.
+	EnviarResultado(ctx context.Context, actor domain.Actor, id uuid.UUID, claveIdem string, e domain.Extraccion) error
+}
+
+// Documento es el contenido descargado de la Bóveda.
+type Documento struct {
+	Contenido []byte
+	Nombre    string
+}
+
+// Cliente implementa Servicio sobre HTTP.
+type Cliente struct {
+	Base     string
+	HTTP     *http.Client // debe tener Timeout explícito
+	MaxBytes int64
+}
+
+var _ Servicio = (*Cliente)(nil)
+
+// NuevoCliente crea el cliente; no sigue redirecciones para no reenviar el JWT a otro host.
+func NuevoCliente(base string, c *http.Client, maxBytes int64) *Cliente {
+	cc := *c
+	cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Cliente{Base: strings.TrimRight(base, "/"), HTTP: &cc, MaxBytes: maxBytes}
+}
+
+// NoConfigurada se usa cuando BOVEDA_URL no está definida (solo dev/test).
+type NoConfigurada struct{}
+
+func (NoConfigurada) Descargar(context.Context, domain.Actor, uuid.UUID) (Documento, error) {
+	return Documento{}, errNoConfigurada()
+}
+
+func (NoConfigurada) EnviarResultado(context.Context, domain.Actor, uuid.UUID, string, domain.Extraccion) error {
+	return errNoConfigurada()
+}
+
+func errNoConfigurada() error {
+	return domain.Nuevo(domain.TipoDependenciaNoDisponib, "La integración con la Bóveda Documental no está configurada.")
+}
+
+func (c *Cliente) peticion(ctx context.Context, metodo, ruta string, actor domain.Actor, cuerpo io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, metodo, c.Base+ruta, cuerpo)
+	if err != nil {
+		return nil, domain.Envolver(domain.TipoInterno, "No se pudo construir la petición a la Bóveda.", err)
+	}
+	if actor.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+actor.Token)
+	}
+	if actor.RequestID != "" {
+		req.Header.Set("X-Request-Id", actor.RequestID)
+	}
+	return req, nil
+}
+
+// Descargar implementa Servicio: GET /api/v1/documentos/{id}/contenido.
+func (c *Cliente) Descargar(ctx context.Context, actor domain.Actor, id uuid.UUID) (Documento, error) {
+	req, err := c.peticion(ctx, http.MethodGet, "/api/v1/documentos/"+url.PathEscape(id.String())+"/contenido", actor, nil)
+	if err != nil {
+		return Documento{}, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return Documento{}, errTransporte(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return Documento{}, domain.Nuevo(domain.TipoNoProcesable, "El documento_id no existe en la Bóveda Documental.")
+		}
+		return Documento{}, errEstado(resp.StatusCode)
+	}
+	if c.MaxBytes > 0 && resp.ContentLength > c.MaxBytes {
+		return Documento{}, domain.Nuevo(domain.TipoTamanoExcedido, "El documento de la Bóveda excede el tamaño máximo permitido.")
+	}
+	lim := c.MaxBytes
+	if lim <= 0 {
+		lim = 10 << 20
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, lim+1))
+	if err != nil {
+		return Documento{}, errTransporte(err)
+	}
+	if int64(len(b)) > lim {
+		return Documento{}, domain.Nuevo(domain.TipoTamanoExcedido, "El documento de la Bóveda excede el tamaño máximo permitido.")
+	}
+	nombre := "documento-" + id.String()
+	if _, p, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); err == nil && p["filename"] != "" {
+		nombre = p["filename"]
+	}
+	return Documento{Contenido: b, Nombre: nombre}, nil
+}
+
+type bloqueJSON struct {
+	Linea     int     `json:"linea"`
+	Texto     string  `json:"texto"`
+	Confianza float64 `json:"confianza"`
+}
+
+type resultadoJSON struct {
+	ExtraccionID      uuid.UUID    `json:"extraccion_id"`
+	TextoExtraido     string       `json:"texto_extraido"`
+	ConfianzaPromedio float64      `json:"confianza_promedio"`
+	Bloques           []bloqueJSON `json:"bloques"`
+}
+
+// EnviarResultado implementa Servicio: POST /api/v1/documentos/{id}/extraccion.
+func (c *Cliente) EnviarResultado(ctx context.Context, actor domain.Actor, id uuid.UUID, claveIdem string, e domain.Extraccion) error {
+	p := resultadoJSON{ExtraccionID: e.ID, TextoExtraido: e.TextoExtraido, Bloques: make([]bloqueJSON, 0, len(e.Bloques))}
+	if e.ConfianzaPromedio != nil {
+		p.ConfianzaPromedio = *e.ConfianzaPromedio
+	}
+	for _, b := range e.Bloques {
+		p.Bloques = append(p.Bloques, bloqueJSON(b))
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return domain.Envolver(domain.TipoInterno, "No se pudo serializar el resultado.", err)
+	}
+	req, err := c.peticion(ctx, http.MethodPost, "/api/v1/documentos/"+url.PathEscape(id.String())+"/extraccion", actor, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", claveIdem)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return errTransporte(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return errEstado(resp.StatusCode)
+	}
+	return nil
+}
+
+func errTransporte(err error) error {
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		return domain.Envolver(domain.TipoDependenciaNoDisponib, "La Bóveda Documental no respondió dentro del tiempo límite.", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		return domain.Envolver(domain.TipoTiempoAgotado, "La petición fue cancelada.", err)
+	}
+	return domain.Envolver(domain.TipoDependenciaNoDisponib, "La Bóveda Documental no está disponible.", err)
+}
+
+func errEstado(code int) error {
+	if code == http.StatusUnauthorized || code == http.StatusForbidden {
+		return domain.Nuevo(domain.TipoProhibido, "La Bóveda Documental rechazó la autorización del usuario sobre el documento.")
+	}
+	return domain.Nuevo(domain.TipoDependencia, "La Bóveda Documental respondió con un error inesperado.")
+}

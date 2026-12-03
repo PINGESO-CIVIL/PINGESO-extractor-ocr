@@ -25,20 +25,31 @@ El proyecto implementa una arquitectura desacoplada basada en contratos (**API-F
 extractor-ocr/
 ├── apps/
 │   ├── api/                          # Backend en Go (módulo extractor-ocr)
-│   │   ├── config/                   # Conexión e inicialización de PostgreSQL (pgx/v5)
-│   │   │   ├── db.go                 # Conexión sql.DB, timeouts y pool de conexiones
-│   │   │   └── db_test.go            # Pruebas de integración de base de datos y esquema
-│   │   ├── controllers/              # Controladores HTTP y CORS seguro
-│   │   │   ├── tarea_controller.go   # Handlers temporales / base de endpoints
-│   │   │   └── tarea_controller_test.go # Pruebas unitarias de endpoints, validaciones y CORS
-│   │   ├── models/                   # Estructuras de datos nativas
-│   │   │   ├── tarea.go              # Modelos de datos
-│   │   │   └── tarea_test.go         # Pruebas de estructura y parseo de datos
-│   │   ├── Dockerfile                # Multi-stage build con distroless (USER nonroot:nonroot)
+│   │   ├── cmd/migrate/              # Binario que aplica las migraciones goose (corre antes que la API)
+│   │   ├── db/
+│   │   │   ├── migrations/           # Migraciones goose (extracciones, auditoría, idempotencia)
+│   │   │   └── queries/              # Queries SQL que sqlc convierte en código Go
+│   │   ├── e2e/testdata/             # Imágenes y datos de prueba
+│   │   ├── internal/
+│   │   │   ├── api/                  # DTOs de request/response y errores RFC 9457 (contrato)
+│   │   │   ├── app/                  # Ensamblado de capas y middleware
+│   │   │   ├── auth/                 # JWT contra JWKS, roles y permisos
+│   │   │   ├── boveda/               # Cliente HTTP de la Bóveda Documental (PT7)
+│   │   │   ├── config/               # Variables de entorno validadas al arrancar
+│   │   │   ├── docs/                 # Swagger UI (/api/docs, solo dev) y copia embebida del contrato
+│   │   │   ├── domain/               # Entidades, errores de negocio y contrato de persistencia
+│   │   │   ├── handler/              # Controladores HTTP (solo hablan con el service)
+│   │   │   ├── httpx/                # Request-Id, logs JSON, recover, CORS y problem+json
+│   │   │   ├── ocr/                  # Validación de imágenes y motor Tesseract
+│   │   │   ├── repository/           # Código generado por sqlc (no editar a mano)
+│   │   │   ├── service/              # Lógica de negocio: OCR, idempotencia, auditoría
+│   │   │   ├── store/                # Persistencia PostgreSQL (implementa domain.Almacen)
+│   │   │   └── testutil/             # Ayudantes de pruebas (JWT, JWKS, base aislada)
+│   │   ├── sqlc.yaml                 # Configuración de sqlc
+│   │   ├── Dockerfile                # Multi-stage: API + migrate; runtime Alpine con Tesseract (usuario sin privilegios)
 │   │   ├── go.mod                    # Módulos Go (Go 1.26.0 + toolchain go1.26.11, pgx v5.10.0)
 │   │   ├── go.sum                    # Checksums verificados de dependencias
-│   │   ├── main.go                   # Punto de entrada de la API (/healthz, /readyz, /api/v1/...)
-│   │   └── main_test.go              # Pruebas de liveness, readiness y enrutamiento
+│   │   └── main.go                   # Punto de entrada de la API
 │   └── web/                          # Frontend SPA de desarrollo (Vue.js / Vite)
 │       ├── src/                      # Componentes Vue y estilos
 │       ├── Dockerfile                # Multi-stage build con nginx-unprivileged (USER 101:101)
@@ -55,7 +66,7 @@ extractor-ocr/
 ├── .env.example                      # Plantilla de variables de entorno con valores replace-with-*
 ├── .gitignore                        # Exclusiones de Git (.env, coverage.out, .scannerwork/)
 ├── .trivyignore.yaml                 # Excepciones autorizadas para Trivy (con CVE y fecha)
-├── docker-compose.yaml               # Orquestación local (PostgreSQL 17, API :5151 y Web :5150)
+├── docker-compose.yaml               # Orquestación local (PostgreSQL 17, migrate, API :5151 y Web :5150)
 ├── lefthook.yml                      # Configuración de hooks locales pre-commit y pre-push
 ├── sonar-project.properties          # Configuración SonarQube (clave: extractor-ocr)
 └── README.md                         # Documentación general y evidencias del proyecto
@@ -87,9 +98,9 @@ Los endpoints publicados cumplen con el contrato OpenAPI 3.1 definido en [`contr
 | :--- | :--- | :--- | :---: | :--- |
 | `GET` | `/healthz` | **Liveness Probe**: Indica si el proceso de la API está vivo. | No | `200 OK` |
 | `GET` | `/readyz` | **Readiness Probe**: Verifica la conexión activa con PostgreSQL con timeout de 2s. | No | `200 OK`, `503 Service Unavailable` |
-| `GET` | `/api/v1/extracciones` | Retorna la lista del historial de extracciones OCR realizadas. | No | `200 OK`, `500 Internal Server Error` |
-| `POST` | `/api/v1/extracciones` | Solicita una extracción OCR a partir de una imagen (multipart o ref PT7). | No | `201 Created`, `400 Bad Request`, `413 Too Large`, `415 Unsupported`, `422 Unprocessable`, `500 Error` |
-| `GET` | `/api/v1/extracciones/{id}` | Obtiene el detalle y resultado estructurado JSON de una extracción por UUID. | No | `200 OK`, `404 Not Found`, `500 Internal Server Error` |
+| `GET` | `/api/v1/extracciones` | Historial de extracciones OCR (filtros `estado`, `desde`, `hasta`, `limite`, `desplazamiento`). | Sí (`extracciones:leer`) | `200`, `400`, `401`, `403`, `500` |
+| `POST` | `/api/v1/extracciones` | Extracción OCR de una imagen (multipart) o de un `documento_id` de la Bóveda (PT7). Header `Idempotency-Key` (obligatorio con `documento_id`). | Sí (`extracciones:operar`) | `201`, `400`, `401`, `403`, `409`, `413`, `415`, `422`, `500`, `502`, `503`, `504` |
+| `GET` | `/api/v1/extracciones/{id}` | Detalle y resultado estructurado de una extracción por UUID. | Sí (`extracciones:leer`) | `200`, `400`, `401`, `403`, `404`, `500` |
 
 Todos los errores retornan un payload estructurado conforme a **RFC 9457** (`application/problem+json`), sin exponer trazas de depuración ni detalles internos de la base de datos.
 
@@ -247,19 +258,22 @@ Copia el archivo de plantilla [`.env.example`](.env.example) a `.env`:
 cp .env.example .env
 ```
 
+Con `API_ENV=dev` y `AUTH_DEV_BYPASS=true` la API omite el login (solo desarrollo local; se rechaza en cualquier otro entorno). En `/api/docs` (solo dev) está la documentación interactiva.
+
 ### 9.2. Ejecutar Pruebas Localmente
 
 Para correr las pruebas unitarias y verificar cobertura:
 
 ```bash
 cd apps/api
-go test -v -coverprofile=../../coverage.out ./...
+export TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable  # PostgreSQL con permiso CREATEDB
+go test -v -coverpkg=./... -coverprofile=../../coverage.out ./...
 cd ../..
 ```
 
 ### 9.3. Levantar Contenedores con Docker Compose
 
-Para levantar el ecosistema completo (base de datos PostgreSQL, backend API y frontend Vue):
+Para levantar el ecosistema completo, es decir, base de datos PostgreSQL, backend API y frontend Vue:
 
 ```bash
 # Construir y levantar contenedores en segundo plano

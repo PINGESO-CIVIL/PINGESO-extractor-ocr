@@ -1,57 +1,107 @@
+// Comando extractor-ocr: API HTTP del microservicio Extractor OCR (PT5).
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
 	"time"
 
-	"extractor-ocr/config"
-	"extractor-ocr/controllers"
+	"extractor-ocr/internal/app"
+	"extractor-ocr/internal/config"
 )
 
-func setupRouter() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/tareas", controllers.GetTareas)
-	mux.HandleFunc("POST /api/tareas", controllers.CreateTarea)
-	mux.HandleFunc("OPTIONS /api/tareas", controllers.GetTareas)
-	mux.HandleFunc("GET /api/v1/tareas", controllers.GetTareas)
-	mux.HandleFunc("POST /api/v1/tareas", controllers.CreateTarea)
-	mux.HandleFunc("OPTIONS /api/v1/tareas", controllers.GetTareas)
-
-	// Healthchecks según estándar de la asignatura (sección 4 y 8)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if config.DB == nil {
-			http.Error(w, "base de datos no inicializada", http.StatusServiceUnavailable)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := config.DB.PingContext(ctx); err != nil {
-			http.Error(w, "base de datos no disponible", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ready"))
-	})
-	return mux
-}
+// version se inyecta en el build: -ldflags "-X main.version=<sha>".
+var version = "dev"
 
 func main() {
-	// 1. Conectar a PostgreSQL
-	config.ConnectDB()
-
-	// 2. Definir rutas
-	mux := setupRouter()
-
-	// 3. Levantar servidor
-	fmt.Println("Servidor corriendo en el puerto 8080 (PostgreSQL)")
-	if err := http.ListenAndServe(":8080", mux); err != nil {
-		log.Fatalf("Error al iniciar el servidor: %v", err)
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck(os.Getenv("API_PORT")))
 	}
+	os.Exit(run(os.Getenv))
+}
+
+func nuevoLogger(nivel string) *slog.Logger {
+	var lv slog.Level
+	_ = lv.UnmarshalText([]byte(nivel))
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lv}))
+}
+
+func run(getenv func(string) string) int {
+	cfg, err := config.Load(getenv, version)
+	if err != nil {
+		// Los errores de configuración no contienen valores secretos, solo nombres de variables.
+		fmt.Fprintf(os.Stderr, "configuración inválida:\n%v\n", err)
+		return 2
+	}
+	log := nuevoLogger(cfg.LogLevel).With("servicio", app.NombreServicio, "version", cfg.Version)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	a, err := app.Nueva(ctx, cfg, log)
+	if err != nil {
+		log.Error("no se pudo iniciar el servicio", "error", err.Error())
+		return 1
+	}
+	defer a.Close()
+
+	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	if n, err := a.Servicio.RecuperarObsoletas(rctx); err != nil {
+		log.Warn("no se pudieron recuperar extracciones obsoletas", "error", err.Error())
+	} else if n > 0 {
+		log.Warn("extracciones interrumpidas marcadas como fallidas", "cantidad", n)
+	}
+	cancel()
+
+	srv := &http.Server{
+		Addr:              ":" + strconv.Itoa(cfg.Port),
+		Handler:           a.Handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      2 * time.Minute,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("servicio iniciado", "puerto", cfg.Port, "entorno", cfg.Env)
+
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Error("el servidor terminó", "error", err.Error())
+			return 1
+		}
+	case <-ctx.Done():
+		sctx, c := context.WithTimeout(context.Background(), 15*time.Second)
+		defer c()
+		if err := srv.Shutdown(sctx); err != nil {
+			log.Error("cierre forzado", "error", err.Error())
+			return 1
+		}
+	}
+	return 0
+}
+
+func healthcheck(port string) int {
+	if port == "" {
+		port = "8080"
+	}
+	c := http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Get("http://127.0.0.1:" + port + "/healthz")
+	if err != nil {
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }

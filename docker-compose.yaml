@@ -18,10 +18,25 @@ services:
       timeout: 5s
       retries: 5
 
+  extractor-ocr-migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: extractor-ocr-api:local
+    container_name: extractor_ocr_migrate
+    entrypoint: ["/app/migrate"]
+    environment:
+      - DATABASE_URL=postgres://postgres:postgres@extractor-ocr-db:5432/extractor_ocr?sslmode=disable
+    depends_on:
+      extractor-ocr-db:
+        condition: service_healthy
+    restart: "no"
+
   extractor-ocr-backend:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+    image: extractor-ocr-api:local
     container_name: extractor_ocr_api
     ports:
       - "127.0.0.1:5151:8080"
@@ -30,9 +45,13 @@ services:
       - API_ENV=dev
       - DATABASE_URL=postgres://postgres:postgres@extractor-ocr-db:5432/extractor_ocr?sslmode=disable
       - FRONTEND_URL=http://localhost:5150
+      # Solo desarrollo local: sin login. La API lo rechaza si API_ENV no es dev.
+      - AUTH_DEV_BYPASS=true
     depends_on:
       extractor-ocr-db:
         condition: service_healthy
+      extractor-ocr-migrate:
+        condition: service_completed_successfully
 
   extractor-ocr-frontend:
     build:

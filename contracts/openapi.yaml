@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: API Extractor OCR
   description: Microservicio del Paquete de Trabajo 5 (Grupo 5) para la extracción óptica de caracteres (OCR) a partir de imágenes digitalizadas, con persistencia en PostgreSQL e integración con Bóveda Documental (PT7).
-  version: 1.0.0
+  version: 1.1.0
   contact:
     name: Grupo 5 - PINGESO DAS
 
@@ -16,6 +16,11 @@ tags:
   - name: Salud
     description: Verificaciones de liveness y readiness (Estándar DAS)
 
+# Autenticación por defecto: JWT en cabecera Bearer o en la cookie de sesión (HttpOnly, Secure, SameSite=Lax).
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+
 paths:
   /healthz:
     get:
@@ -23,6 +28,7 @@ paths:
         - Salud
       summary: Liveness check
       description: Retorna 200 si el proceso del servicio se encuentra vivo y aceptando solicitudes.
+      security: []
       responses:
         '200':
           description: Servicio vivo
@@ -38,6 +44,7 @@ paths:
         - Salud
       summary: Readiness check
       description: Retorna 200 si la base de datos PostgreSQL está conectada y lista para operar.
+      security: []
       responses:
         '200':
           description: Base de datos lista
@@ -58,7 +65,8 @@ paths:
       tags:
         - Extracciones
       summary: Lista el historial de extracciones OCR
-      description: Retorna un listado de extracciones procesadas. Permite filtrar por estado.
+      description: Retorna extracciones de la más reciente a la más antigua. Permite filtrar por estado y por rango de fechas, y paginar.
+      x-permiso: extracciones:leer
       parameters:
         - name: estado
           in: query
@@ -67,15 +75,59 @@ paths:
           schema:
             type: string
             enum: [procesando, completado, fallido]
+        - name: desde
+          in: query
+          description: Incluye extracciones creadas desde esta fecha-hora (RFC 3339, inclusive)
+          required: false
+          schema:
+            type: string
+            format: date-time
+            example: "2026-11-23T00:00:00Z"
+        - name: hasta
+          in: query
+          description: Incluye extracciones creadas hasta esta fecha-hora (RFC 3339, inclusive)
+          required: false
+          schema:
+            type: string
+            format: date-time
+            example: "2026-11-24T00:00:00Z"
+        - name: limite
+          in: query
+          description: Cantidad máxima de resultados
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: desplazamiento
+          in: query
+          description: Cantidad de resultados a omitir (paginación)
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+            default: 0
       responses:
         '200':
           description: Lista de extracciones obtenida exitosamente
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
           content:
             application/json:
               schema:
                 type: array
+                maxItems: 100
                 items:
                   $ref: '#/components/schemas/ExtraccionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -83,15 +135,22 @@ paths:
       tags:
         - Extracciones
       summary: Solicita una extracción OCR a partir de una imagen
-      description: Recibe un archivo de imagen digitalizada o referencia para procesar y retornar el texto extraído en formato JSON.
+      description: |
+        Recibe una imagen digitalizada (campo `imagen`) o una referencia a un documento de la Bóveda
+        Documental (`documento_id`) y retorna el texto extraído. Se debe enviar al menos uno de los dos.
+
+        Cuando se envía `documento_id` el servicio descarga la imagen de la Bóveda (si no se adjuntó una)
+        y le envía el resultado; la extracción solo queda `completado` si la Bóveda confirma el envío.
+        En ese caso `Idempotency-Key` es obligatoria.
+      x-permiso: extracciones:operar
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           multipart/form-data:
             schema:
               type: object
-              required:
-                - imagen
               properties:
                 imagen:
                   type: string
@@ -101,15 +160,37 @@ paths:
                   type: string
                   format: uuid
                   description: Identificador UUID opcional del documento en Bóveda Documental (PT7)
+            encoding:
+              imagen:
+                contentType: image/png, image/jpeg, image/tiff, image/webp
       responses:
         '201':
-          description: Extracción realizada exitosamente
+          description: Extracción realizada exitosamente (o repetición idempotente de una anterior)
+          headers:
+            Location:
+              description: URL de la extracción creada
+              schema:
+                type: string
+                example: "/api/v1/extracciones/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+            Idempotent-Replayed:
+              description: "`true` si la respuesta corresponde a una petición anterior con la misma Idempotency-Key"
+              schema:
+                type: string
+                enum: ["true"]
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExtraccionResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -118,27 +199,63 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
 
   /api/v1/extracciones/{id}:
     get:
       tags:
         - Extracciones
       summary: Obtiene el resultado de una extracción OCR por ID
+      x-permiso: extracciones:leer
       parameters:
         - $ref: '#/components/parameters/ExtraccionId'
       responses:
         '200':
           description: Detalle de la extracción encontrado
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExtraccionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT emitido por el servicio de Identidad, validado contra AUTH_JWKS_URL.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+      description: Cookie de sesión (HttpOnly, Secure, SameSite=Lax) con el mismo JWT.
+
+  headers:
+    XRequestId:
+      description: Identificador de correlación de la petición (se reutiliza el recibido si es válido).
+      schema:
+        type: string
+        maxLength: 64
+        example: "7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a"
+
   parameters:
     ExtraccionId:
       name: id
@@ -149,6 +266,21 @@ components:
         type: string
         format: uuid
         example: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Clave que hace segura la repetición de la petición. Obligatoria cuando se envía `documento_id`
+        (la operación modifica datos en la Bóveda). Repetir la misma clave con la misma petición devuelve
+        la extracción original; con una petición distinta responde 422; mientras la primera sigue en
+        proceso responde 409.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: '^[A-Za-z0-9_.:-]+$'
+        example: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
 
   schemas:
     ExtraccionResponse:
@@ -157,6 +289,7 @@ components:
         - id
         - estado
         - texto_extraido
+        - bloques
         - fecha_creacion
       properties:
         id:
@@ -164,12 +297,12 @@ components:
           format: uuid
           example: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
         documento_id:
-          type: string
+          type: [string, "null"]
           format: uuid
-          nullable: true
           example: "3fa85f64-5717-4562-b3fc-2c963f66afa6"
         nombre_archivo:
           type: string
+          maxLength: 255
           example: "imagen_ejemplo.png"
         estado:
           type: string
@@ -178,35 +311,62 @@ components:
         texto_extraido:
           type: string
           description: Texto consolidado obtenido por el motor OCR
-          example: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
+          example: "FACTURA ELECTRONICA 1234\nTOTAL A PAGAR 15990 CLP"
         confianza_promedio:
           type: number
           format: float
+          minimum: 0
+          maximum: 1
           description: Porcentaje promedio de certeza (0.0 a 1.0)
           example: 0.95
         bloques:
           type: array
-          description: Bloques o fragmentos de texto detectados
+          description: Líneas de texto detectadas
           items:
             $ref: '#/components/schemas/BloqueTexto'
+        motivo_fallo:
+          type: [string, "null"]
+          description: Causa del fallo cuando el estado es `fallido`
+          example: "tiempo de procesamiento OCR agotado"
         fecha_creacion:
           type: string
           format: date-time
+          description: Instante de creación en UTC
           example: "2026-11-23T19:00:00Z"
 
     BloqueTexto:
       type: object
+      required:
+        - linea
+        - texto
+        - confianza
       properties:
         linea:
           type: integer
+          minimum: 1
           example: 1
         texto:
           type: string
-          example: "Lorem ipsum dolor sit amet"
+          example: "FACTURA ELECTRONICA 1234"
         confianza:
           type: number
           format: float
+          minimum: 0
+          maximum: 1
           example: 0.98
+
+    ErrorCampo:
+      type: object
+      required:
+        - campo
+        - mensaje
+      properties:
+        campo:
+          type: string
+          example: "estado"
+        mensaje:
+          type: string
+          example: "debe ser procesando, completado o fallido"
 
     ProblemDetails:
       type: object
@@ -230,8 +390,16 @@ components:
           example: "El archivo enviado no posee un formato de imagen compatible."
         instance:
           type: string
-          format: uri
           example: "/api/v1/extracciones"
+        request_id:
+          type: string
+          description: Identificador de correlación, para buscar la petición en los logs
+          example: "7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a"
+        errores:
+          type: array
+          description: Errores de validación por campo (solo en 400)
+          items:
+            $ref: '#/components/schemas/ErrorCampo'
 
   responses:
     BadRequest:
@@ -240,8 +408,26 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    Unauthorized:
+      description: Falta el token o es inválido/expirado (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Forbidden:
+      description: El rol del usuario no tiene el permiso requerido (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     NotFound:
       description: Recurso no encontrado (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: Una petición con la misma Idempotency-Key aún se está procesando (RFC 9457)
       content:
         application/problem+json:
           schema:
@@ -259,13 +445,31 @@ components:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
     UnprocessableEntity:
-      description: Imagen corrupta o ilegible para el motor OCR
+      description: Imagen corrupta o ilegible, o Idempotency-Key reutilizada con otra petición (RFC 9457)
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
     InternalServerError:
       description: Error interno del servidor o de base de datos (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    BadGateway:
+      description: La Bóveda Documental respondió con un error inesperado (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ServiceUnavailable:
+      description: La Bóveda Documental no está disponible o no respondió a tiempo (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    GatewayTimeout:
+      description: El procesamiento OCR excedió el tiempo máximo (RFC 9457)
       content:
         application/problem+json:
           schema:
