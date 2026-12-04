@@ -1,0 +1,13 @@
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage.out
+.scannerwork/
+trivy-reports/
+pnpm-lock.yaml
+Material/
+apps/web/src/api/generated/
+apps/api/internal/repository/
+contracts/openapi.yaml
+apps/api/internal/docs/openapi.yaml
