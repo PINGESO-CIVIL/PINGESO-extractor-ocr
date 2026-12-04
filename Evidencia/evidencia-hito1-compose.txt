@@ -1,0 +1,363 @@
+﻿**********************
+Inicio de la transcripción de Windows PowerShell
+Hora de inicio: 20261203221810
+Nombre de usuario: DESKTOP-B255CFV\rodri
+Usuario RunAs: DESKTOP-B255CFV\rodri
+Nombre de la configuración: 
+Máquina: DESKTOP-B255CFV (Microsoft Windows NT 10.0.19045.0)
+Aplicación host: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+Id. de proceso: 19496
+PSVersion: 5.1.19041.6456
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.19041.6456
+BuildVersion: 10.0.19041.6456
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+La transcripción ha comenzado. El archivo de salida es C:\Users\rodri\AppData\Local\Temp\evidencia-hito1-compose.txt
+name: extractor-ocr
+services:
+  extractor-ocr-backend:
+    container_name: extractor_ocr_api
+    environment:
+      API_ENV: dev
+      API_PORT: "8080"
+      AUTH_DEV_BYPASS: "true"
+      BOVEDA_URL: http://prism-pt7:4010
+      DATABASE_URL: postgres://postgres:postgres@extractor-ocr-db:5432/extractor_ocr?sslmode=disable
+      FRONTEND_URL: http://localhost:5150
+    image: extractor-ocr-api:local
+    networks:
+      default: null
+    build:
+      context: C:\Users\rodri\OneDrive\Escritorio\Pingeso\extractor-ocr
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      extractor-ocr-db:
+        condition: service_healthy
+        required: true
+      extractor-ocr-migrate:
+        condition: service_completed_successfully
+        required: true
+      prism-pt7:
+        condition: service_started
+        required: true
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8080
+        published: "5151"
+        protocol: tcp
+  extractor-ocr-db:
+    container_name: extractor_ocr_db
+    environment:
+      POSTGRES_DB: extractor_ocr
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: postgres
+    image: postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+    networks:
+      default: null
+    volumes:
+      - type: volume
+        source: postgres_data
+        target: /var/lib/postgresql/data
+        volume: {}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U postgres -d extractor_ocr
+      timeout: 5s
+      interval: 5s
+      retries: 5
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 5432
+        published: "5433"
+        protocol: tcp
+  extractor-ocr-frontend:
+    container_name: extractor_ocr_web
+    networks:
+      default: null
+    build:
+      context: C:\Users\rodri\OneDrive\Escritorio\Pingeso\extractor-ocr
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      extractor-ocr-backend:
+        condition: service_started
+        required: true
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8080
+        published: "5150"
+        protocol: tcp
+  extractor-ocr-migrate:
+    restart: "no"
+    container_name: extractor_ocr_migrate
+    entrypoint:
+      - /app/migrate
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@extractor-ocr-db:5432/extractor_ocr?sslmode=disable
+    image: extractor-ocr-migrate:local
+    networks:
+      default: null
+    build:
+      context: C:\Users\rodri\OneDrive\Escritorio\Pingeso\extractor-ocr
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      extractor-ocr-db:
+        condition: service_healthy
+        required: true
+  prism-pt7:
+    container_name: extractor_ocr_prism_pt7
+    command:
+      - mock
+      - -h
+      - 0.0.0.0
+      - /tmp/boveda.yaml
+    image: stoplight/prism:4
+    networks:
+      default: null
+    volumes:
+      - type: bind
+        source: C:\Users\rodri\OneDrive\Escritorio\Pingeso\extractor-ocr\contracts\externos\boveda.yaml
+        target: /tmp/boveda.yaml
+        read_only: true
+        bind: {}
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 4010
+        published: "4010"
+        protocol: tcp
+networks:
+  default:
+    name: extractor-ocr_default
+volumes:
+  postgres_data:
+    name: extractor-ocr_postgres_data
+ ✔ Image stoplight/prism:4 Pulled                                                                                                                        25.5s
+[+] Building 182.8s (46/52)
+ => [internal] load local bake definitions                                                                                                               0.0s
+ => => reading from stdin 1.79kB                                                                                                                         0.0s
+ => [extractor-ocr-migrate internal] load build definition from Dockerfile                                                                               2.3s
+ => => transferring dockerfile: 1.53kB                                                                                                                   1.4s
+ => [extractor-ocr-frontend internal] load build definition from Dockerfile                                                                              2.9s
+ => => transferring dockerfile: 974B                                                                                                                     0.1s
+ => [extractor-ocr-frontend] resolve image config for docker-image://docker.io/docker/dockerfile:1.7                                                     2.0s
+ => CACHED [extractor-ocr-backend] docker-image://docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda3  0.7s
+ => => resolve docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e                                   0.6s
+ => [extractor-ocr-migrate internal] load build definition from Dockerfile                                                                               3.3s
+ => => transferring dockerfile: 1.53kB                                                                                                                   0.0s
+ => [extractor-ocr-backend internal] load build definition from Dockerfile                                                                               2.8s
+ => => transferring dockerfile: 1.53kB                                                                                                                   0.0s
+ => [extractor-ocr-frontend internal] load metadata for docker.io/library/node:22.22.0-alpine3.23@sha256:e4bf2a82ad0a4037d28035ae71529873c069b13eb04554  5.5s
+ => [extractor-ocr-frontend internal] load metadata for docker.io/nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b0583  3.0s
+ => [extractor-ocr-backend internal] load metadata for docker.io/library/golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc  9.4s
+ => [extractor-ocr-migrate internal] load metadata for docker.io/library/alpine:3.23                                                                    13.0s
+ => [extractor-ocr-frontend internal] load .dockerignore                                                                                                 3.8s
+ => => transferring context: 127B                                                                                                                        0.1s
+ => [extractor-ocr-frontend build-stage 1/8] FROM docker.io/library/node:22.22.0-alpine3.23@sha256:e4bf2a82ad0a4037d28035ae71529873c069b13eb0455466ae0b  3.4s
+ => => resolve docker.io/library/node:22.22.0-alpine3.23@sha256:e4bf2a82ad0a4037d28035ae71529873c069b13eb0455466ae0bc13363826e34                         3.1s
+ => [extractor-ocr-frontend internal] load build context                                                                                                 1.4s
+ => => transferring context: 90.06kB                                                                                                                     0.5s
+ => [extractor-ocr-frontend production-stage 1/4] FROM docker.io/nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834  2.8s
+ => => resolve docker.io/nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e                      2.6s
+ => [extractor-ocr-migrate internal] load .dockerignore                                                                                                  3.7s
+ => => transferring context: 127B                                                                                                                        0.0s
+ => [extractor-ocr-backend internal] load .dockerignore                                                                                                  3.1s
+ => => transferring context: 127B                                                                                                                        0.0s
+ => CACHED [extractor-ocr-frontend build-stage 2/8] WORKDIR /app                                                                                         0.0s
+ => CACHED [extractor-ocr-frontend build-stage 3/8] RUN corepack enable                                                                                  0.0s
+ => [extractor-ocr-frontend build-stage 4/8] COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./                                                     5.5s
+ => [extractor-ocr-migrate build 1/6] FROM docker.io/library/golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5  2.5s
+ => => resolve docker.io/library/golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a                       2.1s
+ => [extractor-ocr-backend internal] load build context                                                                                                  6.5s
+ => => transferring context: 166.42kB                                                                                                                    0.3s
+ => [extractor-ocr-migrate stage-1 1/5] FROM docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2       5.1s
+ => => resolve docker.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2                                     1.9s
+ => [extractor-ocr-migrate internal] load build context                                                                                                  5.0s
+ => => transferring context: 166.42kB                                                                                                                    0.5s
+ => [extractor-ocr-frontend build-stage 5/8] COPY apps/web/package.json ./apps/web/                                                                      5.2s
+ => [extractor-ocr-migrate stage-1 2/5] RUN apk upgrade --no-cache &&     apk add --no-cache tesseract-ocr tesseract-ocr-data-eng tesseract-ocr-data-s  22.5s
+ => [extractor-ocr-frontend build-stage 6/8] RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile --ignore-scrip  45.9s
+ => CACHED [extractor-ocr-migrate build 2/6] WORKDIR /src                                                                                                0.8s
+ => [extractor-ocr-backend build 3/6] COPY apps/api/go.mod apps/api/go.sum ./                                                                            4.1s
+ => [extractor-ocr-backend build 4/6] RUN --mount=type=cache,target=/go/pkg/mod go mod download                                                         16.2s
+ => [extractor-ocr-backend stage-1 3/5] WORKDIR /app                                                                                                    14.3s
+ => [extractor-ocr-migrate build 5/6] COPY apps/api/ ./                                                                                                 13.6s
+ => [extractor-ocr-migrate build 6/6] RUN --mount=type=cache,target=/go/pkg/mod     --mount=type=cache,target=/root/.cache/go-build     CGO_ENABLED=0   34.1s
+ => [extractor-ocr-frontend build-stage 7/8] COPY apps/web/ ./apps/web/                                                                                  5.0s
+ => [extractor-ocr-frontend build-stage 8/8] RUN pnpm --filter frontend build                                                                            6.2s
+ => CACHED [extractor-ocr-frontend production-stage 2/4] RUN apk upgrade --no-cache                                                                      0.0s
+ => [extractor-ocr-frontend production-stage 3/4] COPY --from=build-stage --chown=101:101 /app/apps/web/dist /usr/share/nginx/html                       4.1s
+ => [extractor-ocr-frontend production-stage 4/4] COPY --chown=101:101 apps/web/nginx.conf /etc/nginx/conf.d/default.conf                                4.3s
+ => [extractor-ocr-frontend] exporting to image                                                                                                         20.4s
+ => => exporting layers                                                                                                                                  9.3s
+ => => exporting manifest sha256:f54ae03f02634170a16f0ad2b2534cd9727dbd390221d299a79ed95743c4a812                                                        1.5s
+ => => exporting config sha256:a7f8e03a278813ccbd354604cbcad92a22e82544f0c409a57c1c36b4937e0641                                                          1.1s
+ => => exporting attestation manifest sha256:b0af1b55ce93596d2d741a1ee240385171c937f084ce63c97bc00c732abad49d                                            1.2s
+ => => exporting manifest list sha256:8b4d7c26590b0534f485d01dc1389fef56cdddc74628af7c3b53ac2c68968b0b                                                   0.9s
+ => => naming to docker.io/library/extractor-ocr-extractor-ocr-frontend:latest                                                                           0.2s
+ => => unpacking to docker.io/library/extractor-ocr-extractor-ocr-frontend:latest                                                                        4.4s
+ => [extractor-ocr-migrate stage-1 4/5] COPY --from=build --chown=app /out/extractor-ocr /app/extractor-ocr                                              5.5s
+ => [extractor-ocr-migrate stage-1 5/5] COPY --from=build --chown=app /out/migrate /app/migrate                                                          6.2s
+ => [extractor-ocr-backend] exporting to image                                                                                                          41.9s
+ => => exporting layers                                                                                                                                 15.8s
+ => => exporting manifest sha256:88367e2cc5cb422f160a71c50f34819061d996df197d4b0230b63455b4980bf9                                                        1.9s
+ => => exporting config sha256:d5a93c754c128da5eafa76dfa3117537ccf514c24eab5307668095d999d3b0f4                                                          2.3s
+ => => exporting attestation manifest sha256:8805248a613fad4c24ff2750a03041814c38a9ef1a11e7575b946190e57f015e                                            6.6s
+ => => exporting manifest list sha256:9fced92a088436a067ab0346e00df85fe492e7fb2db7deb268bd66d77bce68a5                                                   4.1s
+ => => naming to docker.io/library/extractor-ocr-api:local                                                                                               0.6s
+ => => unpacking to docker.io/library/extractor-ocr-api:local                                                                                            6.7s
+ => [extractor-ocr-migrate] exporting to image                                                                                                          39.5s
+ => => exporting layers                                                                                                                                 15.7s
+ => => exporting manifest sha256:0c091877451369f8207eefff58048d8e445c5f255fc476dd43aee52baf22f839                                                        1.6s
+ => => exporting config sha256:dcd04682371310460a3bfdf5b5b469fea4c1f8a1413d44796558232b829d1aab                                                          2.1s
+ => => exporting attestation manifest sha256:20e40d9bafdecf0a91356ecc40a4dbf082dc3e9b795e0f9288f0bac45b97da5e                                            6.9s
+ => => exporting manifest list sha256:dd1f24b97e19899c2d4da34962760641bd6aeeb11dbd929e59bc8cb2af708f35                                                   3.3s
+ => => naming to docker.io/library/extractor-ocr-migrate:local                                                                                           1.5s
+ => => unpacking to docker.io/library/extractor-ocr-migrate:local                                                                                        5.0s
+ => [extractor-ocr-frontend] resolving provenance for metadata file                                                                                      2.7s
+ => [extractor-ocr-migrate] resolving provenance for metadata file                                                                                       3.0s
+ => [extractor-ocr-backend] resolving provenance for metadata file                                                                                       2.5s
+[+] up 31/31
+ ✔ Image stoplight/prism:4                    Pulled                                                                                                     25.5s
+ ✔ Image extractor-ocr-migrate:local          Built                                                                                                     183.4s
+ ✔ Image extractor-ocr-api:local              Built                                                                                                     183.4s
+ ✔ Image extractor-ocr-extractor-ocr-frontend Built                                                                                                     183.4s
+ ✔ Network extractor-ocr_default              Created                                                                                                     0.8s
+ ✔ Container extractor_ocr_prism_pt7          Started                                                                                                    65.9s
+ ✔ Container extractor_ocr_db                 Healthy                                                                                                    78.5s
+ ✔ Container extractor_ocr_migrate            Exited                                                                                                     60.7s
+ ✔ Container extractor_ocr_api                Started                                                                                                    54.4s
+ ✔ Container extractor_ocr_web                Started                                                                                                    51.5s
+NAME                      IMAGE                                                                                    COMMAND                  SERVICE
+       CREATED              STATUS                     PORTS
+extractor_ocr_api         extractor-ocr-api:local                                                                  "/app/extractor-ocr"     extractor-ocr-back
+end    About a minute ago   Up 7 seconds (healthy)     127.0.0.1:5151->8080/tcp
+extractor_ocr_db          postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f   "docker-entrypoint.s…"   extractor-ocr-db
+       About a minute ago   Up 36 seconds (healthy)    127.0.0.1:5433->5432/tcp
+extractor_ocr_migrate     extractor-ocr-migrate:local                                                              "/app/migrate"           extractor-ocr-migr
+ate    About a minute ago   Exited (0) 9 seconds ago
+extractor_ocr_prism_pt7   stoplight/prism:4                                                                        "node dist/index.js …"   prism-pt7
+       About a minute ago   Up 28 seconds              127.0.0.1:4010->4010/tcp
+extractor_ocr_web         extractor-ocr-extractor-ocr-frontend                                                     "/docker-entrypoint.…"   extractor-ocr-fron
+tend   54 seconds ago       Up 4 seconds               127.0.0.1:5150->8080/tcp
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Vary: Origin
+X-Request-Id: 39b67bf9-06c0-46d7-9bc8-7ab55fd37d70
+Date: Fri, 04 Dec 2026 01:23:16 GMT
+Content-Length: 2
+
+ok
+okHTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Vary: Origin
+X-Request-Id: 75e7c06d-f0e3-47bd-9991-80bf55df989e
+Date: Fri, 04 Dec 2026 01:23:17 GMT
+Content-Length: 5
+
+ready
+readyHTTP/1.1 200 OK
+Server: nginx/1.31.7
+Date: Fri, 04 Dec 2026 01:23:17 GMT
+Content-Type: text/html
+Content-Length: 470
+Last-Modified: Fri, 04 Dec 2026 01:20:16 GMT
+Connection: keep-alive
+ETag: "6b121550-1d6"
+Accept-Ranges: bytes
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>frontend</title>
+    <script type="module" crossorigin src="/assets/index-Dxm4mI15.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Ca_L6Bao.css">
+  </head>
+  <body>
+    <div id="app"></div>
+  </body>
+</html>
+extractor_ocr_api        | {"time":"2026-12-04T01:23:09.089651125Z","level":"WARN","msg":"AUTH_DEV_BYPASS activo: autenticación deshabilitada (solo API_ENV=de
+v)","servicio":"extractor-ocr","version":"dev"}
+extractor_ocr_api        | {"time":"2026-12-04T01:23:09.20857932Z","level":"INFO","msg":"servicio iniciado","servicio":"extractor-ocr","version":"dev","puerto
+":8080,"entorno":"dev"}
+extractor_ocr_api        | {"time":"2026-12-04T01:23:14.504135918Z","level":"INFO","msg":"request","servicio":"extractor-ocr","version":"dev","request_id":"c5
+ada4c3-a6cf-4b0f-a037-6fc769cf0fbd","metodo":"GET","ruta":"/healthz","estado":200,"duracion_ms":0}
+extractor_ocr_api        | {"time":"2026-12-04T01:23:16.773140983Z","level":"INFO","msg":"request","servicio":"extractor-ocr","version":"dev","request_id":"39
+b67bf9-06c0-46d7-9bc8-7ab55fd37d70","metodo":"GET","ruta":"/healthz","estado":200,"duracion_ms":0}
+extractor_ocr_api        | {"time":"2026-12-04T01:23:17.00610727Z","level":"INFO","msg":"request","servicio":"extractor-ocr","version":"dev","request_id":"75e
+7c06d-f0e3-47bd-9991-80bf55df989e","metodo":"GET","ruta":"/readyz","estado":200,"duracion_ms":0}
+extractor_ocr_migrate    | aplicada 00001_crear_extracciones.sql (78.4533ms)
+extractor_ocr_migrate    | aplicada 00002_crear_auditoria.sql (46.3291ms)
+extractor_ocr_migrate    | aplicada 00003_crear_idempotencia.sql (61.5911ms)
+extractor_ocr_migrate    | migraciones al día (3 aplicadas)
+extractor_ocr_db         |
+extractor_ocr_db         | PostgreSQL Database directory appears to contain a database; Skipping initialization
+extractor_ocr_db         |
+extractor_ocr_db         | 2026-12-04 01:22:58.078 UTC [1] LOG:  starting PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2) on x86_64-pc-linux-gnu, compiled by gcc (
+Debian 14.2.0-19) 14.2.0, 64-bit
+extractor_ocr_db         | 2026-12-04 01:22:58.113 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+extractor_ocr_db         | 2026-12-04 01:22:58.113 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+extractor_ocr_db         | 2026-12-04 01:22:58.585 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+extractor_ocr_db         | 2026-12-04 01:22:59.243 UTC [1] LOG:  server process (PID 33) exited with exit code 2
+extractor_ocr_db         | 2026-12-04 01:22:59.243 UTC [1] LOG:  terminating any other active server processes
+extractor_ocr_db         | 2026-12-04 01:22:59.244 UTC [1] LOG:  all server processes terminated; reinitializing
+extractor_ocr_db         | 2026-12-04 01:22:59.541 UTC [37] LOG:  database system was shut down at 2026-12-01 23:34:46 UTC
+extractor_ocr_web        | /docker-entrypoint.sh: /docker-entrypoint.d/ is not empty, will attempt to perform configuration
+extractor_ocr_web        | /docker-entrypoint.sh: Looking for shell scripts in /docker-entrypoint.d/
+extractor_ocr_web        | /docker-entrypoint.sh: Launching /docker-entrypoint.d/10-listen-on-ipv6-by-default.sh
+extractor_ocr_web        | 10-listen-on-ipv6-by-default.sh: info: Getting the checksum of /etc/nginx/conf.d/default.conf
+extractor_ocr_web        | 10-listen-on-ipv6-by-default.sh: info: /etc/nginx/conf.d/default.conf differs from the packaged version
+extractor_ocr_web        | /docker-entrypoint.sh: Sourcing /docker-entrypoint.d/15-local-resolvers.envsh
+extractor_ocr_web        | /docker-entrypoint.sh: Launching /docker-entrypoint.d/20-envsubst-on-templates.sh
+extractor_ocr_web        | /docker-entrypoint.sh: Launching /docker-entrypoint.d/30-tune-worker-processes.sh
+extractor_ocr_db         | 2026-12-04 01:23:00.359 UTC [1] LOG:  database system is ready to accept connections
+extractor_ocr_prism_pt7  | [1:22:50 AM] › [CLI] …  awaiting  Starting Prism…
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   GET        http://0.0.0.0:4010/api/v1/documentos?limite=21&offset=35395
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   POST       http://0.0.0.0:4010/api/v1/documentos
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   POST       http://0.0.0.0:4010/api/v1/documentos/01aeb7ab-2f4e-a2e1-920e-2e9d23d42de6/extraccion
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   GET        http://0.0.0.0:4010/api/v1/documentos/30292d94-1130-9926-a8f4-01b34e4fda56
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   GET        http://0.0.0.0:4010/api/v1/documentos/64f4ef8e-442c-ad74-0d77-827693f4b80a/contenido
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   GET        http://0.0.0.0:4010/api/v1/documentos/f252388b-4388-5c9a-c175-e3484051e0c2/verificacio
+n
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   GET        http://0.0.0.0:4010/healthz
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   GET        http://0.0.0.0:4010/readyz
+extractor_ocr_prism_pt7  | [1:22:52 AM] › [CLI] ✔  success   Prism is listening on http://0.0.0.0:4010
+extractor_ocr_web        | /docker-entrypoint.sh: Configuration complete; ready for start up
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: using the "epoll" event method
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: nginx/1.31.7
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: built by gcc 15.2.0 (Alpine 15.2.0)
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: OS: Linux 6.6.114.1-microsoft-standard-WSL2
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: getrlimit(RLIMIT_NOFILE): 1048576:1048576
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker processes
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 29
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 30
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 31
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 32
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 33
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 34
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 35
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 36
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 37
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 38
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 39
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 40
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 41
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 42
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 43
+extractor_ocr_web        | 2026/12/04 01:23:15 [notice] 1#1: start worker process 44
+extractor_ocr_web        | 172.18.0.1 - - [04/Dec/2026:01:23:17 +0000] "GET / HTTP/1.1" 200 470 "-" "curl/8.13.0" "-"
+**********************
+Fin de la transcripción de Windows PowerShell
+Hora de finalización: 20261203222318
+**********************
