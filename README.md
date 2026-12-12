@@ -47,7 +47,7 @@ extractor-ocr/
 │   │   │   └── testutil/             # Ayudantes de pruebas (JWT, JWKS, base aislada)
 │   │   ├── sqlc.yaml                 # Configuración de sqlc
 │   │   ├── Dockerfile                # Multi-stage: API + migrate; runtime Alpine con Tesseract (usuario sin privilegios)
-│   │   ├── go.mod                    # Módulos Go (Go 1.26.0 + toolchain go1.26.11, pgx v5.10.0)
+│   │   ├── go.mod                    # Módulos Go (Go 1.26.0 + toolchain go1.26.12, pgx v5.10.0)
 │   │   ├── go.sum                    # Checksums verificados de dependencias
 │   │   └── main.go                   # Punto de entrada de la API
 │   └── web/                          # Frontend SPA de desarrollo (Vue.js / Vite)
@@ -78,7 +78,7 @@ extractor-ocr/
 
 | Componente | Tecnología / Versión | Consideraciones del Estándar DAS |
 | :--- | :--- | :--- |
-| **Backend** | Go `1.26.11` | `go 1.26.0` con `toolchain go1.26.11` para incorporar las correcciones de seguridad. |
+| **Backend** | Go `1.26.12` | `go 1.26.0` con `toolchain go1.26.12` para incluir las correcciones de seguridad de la biblioteca estándar. |
 | **Driver BD** | `github.com/jackc/pgx/v5` `v5.10.0` | Versión exacta exigida en la pauta oficial, libre de vulnerabilidades críticas. |
 | **Frontend** | Vue 3 + Vite + pnpm `10.13.1` | Servido mediante Nginx en contenedor no privilegiado (`UID 101:101`) en puerto interno `8080` (expuesto en `5150`). |
 | **Base de Datos** | PostgreSQL `17.11` | Contenedor aislado en Compose con healthcheck `pg_isready` y base de datos `extractor_ocr`. |
