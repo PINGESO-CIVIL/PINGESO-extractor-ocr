@@ -1,5 +1,4 @@
-// Package api contiene las estructuras de request y response del contrato OpenAPI
-// (contracts/openapi.yaml). Es la única fuente de verdad de los nombres JSON.
+// Package api contiene los modelos HTTP usados para describir la API con Huma.
 package api
 
 import (
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 )
 
@@ -30,22 +30,22 @@ var reIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
 
 // BloqueTexto es una línea detectada por el motor OCR.
 type BloqueTexto struct {
-	Linea     int     `json:"linea" example:"1" minimum:"1"`
-	Texto     string  `json:"texto" example:"FACTURA N 1234"`
-	Confianza float64 `json:"confianza" example:"0.98" minimum:"0" maximum:"1"`
+	Linea     int     `json:"linea" example:"1" minimum:"1" doc:"Número de línea detectada."`
+	Texto     string  `json:"texto" example:"FACTURA N 1234" doc:"Texto reconocido en la línea."`
+	Confianza float64 `json:"confianza" example:"0.98" format:"double" minimum:"0" maximum:"1" doc:"Confianza del motor OCR entre 0 y 1."`
 }
 
 // ExtraccionResponse es la representación pública de una extracción.
 type ExtraccionResponse struct {
-	ID                uuid.UUID     `json:"id" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"`
-	DocumentoID       *uuid.UUID    `json:"documento_id,omitempty" example:"3fa85f64-5717-4562-b3fc-2c963f66afa6"`
-	NombreArchivo     string        `json:"nombre_archivo" example:"factura.png" maxLength:"255"`
-	Estado            string        `json:"estado" example:"completado" enums:"procesando,completado,fallido"`
-	TextoExtraido     string        `json:"texto_extraido" example:"FACTURA N 1234"`
-	ConfianzaPromedio *float64      `json:"confianza_promedio,omitempty" example:"0.95" minimum:"0" maximum:"1"`
-	Bloques           []BloqueTexto `json:"bloques"`
-	MotivoFallo       *string       `json:"motivo_fallo,omitempty" example:"tiempo de procesamiento agotado"`
-	FechaCreacion     time.Time     `json:"fecha_creacion" example:"2026-11-23T19:00:00Z"`
+	ID                uuid.UUID     `json:"id" format:"uuid" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d" doc:"Identificador UUID de la extracción."`
+	DocumentoID       *uuid.UUID    `json:"documento_id,omitempty" format:"uuid" example:"3fa85f64-5717-4562-b3fc-2c963f66afa6" doc:"Identificador UUID opcional del documento en Bóveda."`
+	NombreArchivo     string        `json:"nombre_archivo" example:"factura.png" maxLength:"255" doc:"Nombre seguro del archivo procesado."`
+	Estado            string        `json:"estado" example:"completado" enum:"procesando,completado,fallido" doc:"Estado actual de la extracción."`
+	TextoExtraido     string        `json:"texto_extraido" example:"FACTURA N 1234" doc:"Texto consolidado obtenido por el motor OCR."`
+	ConfianzaPromedio *float64      `json:"confianza_promedio,omitempty" example:"0.95" format:"double" minimum:"0" maximum:"1" doc:"Confianza promedio del resultado OCR entre 0 y 1."`
+	Bloques           []BloqueTexto `json:"bloques" doc:"Líneas de texto detectadas."`
+	MotivoFallo       *string       `json:"motivo_fallo,omitempty" example:"tiempo de procesamiento agotado" doc:"Causa del fallo cuando el estado es fallido."`
+	FechaCreacion     time.Time     `json:"fecha_creacion" format:"date-time" example:"2026-11-23T19:00:00Z" doc:"Instante de creación en UTC."`
 }
 
 // CrearExtraccionRequest es la petición multipart de POST /api/v1/extracciones.
@@ -56,6 +56,35 @@ type CrearExtraccionRequest struct {
 	DocumentoID    *uuid.UUID `json:"documento_id,omitempty"`
 	IdempotencyKey string     `json:"-"`
 }
+
+// CrearExtraccionFormulario describe los campos multipart de POST /api/v1/extracciones.
+type CrearExtraccionFormulario struct {
+	Imagen      huma.FormFile `form:"imagen" contentType:"image/png,image/jpeg,image/tiff,image/webp" doc:"Imagen a procesar; máximo 10 MiB."`
+	DocumentoID string        `form:"documento_id" format:"uuid" example:"3fa85f64-5717-4562-b3fc-2c963f66afa6" doc:"UUID opcional del documento en Bóveda Documental."`
+}
+
+// CrearExtraccionInput describe la cabecera y el cuerpo multipart del endpoint de creación.
+type CrearExtraccionInput struct {
+	RawBody        huma.MultipartFormFiles[CrearExtraccionFormulario]
+	IdempotencyKey string `header:"Idempotency-Key" minLength:"8" maxLength:"128" pattern:"^[A-Za-z0-9_.:-]+$" doc:"Obligatoria cuando se envía documento_id."`
+}
+
+// ListarExtraccionesInput describe y valida los parámetros de consulta del listado.
+type ListarExtraccionesInput struct {
+	Estado         string    `query:"estado" enum:"procesando,completado,fallido" doc:"Filtra por estado de procesamiento."`
+	Desde          time.Time `query:"desde" format:"date-time" doc:"Fecha-hora RFC 3339 inicial, inclusive."`
+	Hasta          time.Time `query:"hasta" format:"date-time" doc:"Fecha-hora RFC 3339 final, inclusive."`
+	Limite         int       `query:"limite" minimum:"1" maximum:"100" default:"50" doc:"Cantidad máxima de resultados."`
+	Desplazamiento int       `query:"desplazamiento" minimum:"0" maximum:"1000000" default:"0" doc:"Cantidad de resultados a omitir."`
+}
+
+// ObtenerExtraccionInput describe la ruta de consulta de una extracción.
+type ObtenerExtraccionInput struct {
+	ID string `path:"id" format:"uuid" example:"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d" doc:"Identificador UUID de la extracción."`
+}
+
+// ContentType fija el tipo RFC 9457 para los errores serializados por Huma.
+func (Problem) ContentType(string) string { return ContentTypeProblem }
 
 // Validar comprueba las reglas del contrato que no dependen de la imagen en sí.
 func (r *CrearExtraccionRequest) Validar() []ErrorCampo {
@@ -76,11 +105,11 @@ func (r *CrearExtraccionRequest) Validar() []ErrorCampo {
 
 // ListarExtraccionesQuery son los parámetros de GET /api/v1/extracciones.
 type ListarExtraccionesQuery struct {
-	Estado         string     `json:"estado,omitempty" enums:"procesando,completado,fallido"`
-	Desde          *time.Time `json:"desde,omitempty"`
-	Hasta          *time.Time `json:"hasta,omitempty"`
-	Limite         int        `json:"limite" minimum:"1" maximum:"100" default:"50"`
-	Desplazamiento int        `json:"desplazamiento" minimum:"0" default:"0"`
+	Estado         string     `json:"estado,omitempty" query:"estado" enum:"procesando,completado,fallido" doc:"Filtra por estado de procesamiento."`
+	Desde          *time.Time `json:"desde,omitempty" query:"desde" format:"date-time" doc:"Fecha-hora RFC 3339 inicial, inclusive."`
+	Hasta          *time.Time `json:"hasta,omitempty" query:"hasta" format:"date-time" doc:"Fecha-hora RFC 3339 final, inclusive."`
+	Limite         int        `json:"limite" query:"limite" minimum:"1" maximum:"100" default:"50" doc:"Cantidad máxima de resultados."`
+	Desplazamiento int        `json:"desplazamiento" query:"desplazamiento" minimum:"0" maximum:"1000000" default:"0" doc:"Cantidad de resultados a omitir."`
 }
 
 // ParseListarQuery valida los parámetros de consulta y devuelve los errores por campo.
