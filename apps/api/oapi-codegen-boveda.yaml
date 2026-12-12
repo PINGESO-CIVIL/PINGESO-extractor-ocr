@@ -1,0 +1,5 @@
+package: bovedaclient
+output: internal/boveda/generated/boveda.gen.go
+generate:
+  models: true
+  client: true

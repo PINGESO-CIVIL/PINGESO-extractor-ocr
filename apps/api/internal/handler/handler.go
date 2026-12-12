@@ -72,7 +72,8 @@ type crearOutput struct {
 // Puede utilizarse tanto desde el servidor HTTP como desde el generador OpenAPI.
 func (h *Handler) RegistrarAPI(mux *http.ServeMux, openAPIPath string) huma.API {
 	cfg := huma.DefaultConfig("API Extractor OCR", "1.1.0")
-	cfg.Info.Description = "API del microservicio Extractor OCR."
+	cfg.Info.Description = "Microservicio del Paquete de Trabajo 5 (Grupo 5) para la extracción óptica de caracteres (OCR) a partir de imágenes digitalizadas, con persistencia en PostgreSQL e integración con Bóveda Documental (PT7)."
+	cfg.Info.Contact = &huma.Contact{Name: "Grupo 5 - PINGESO DAS"}
 	cfg.DocsPath = ""
 	cfg.SchemasPath = ""
 	cfg.Transformers = append(cfg.Transformers, transformarErrorHuma)

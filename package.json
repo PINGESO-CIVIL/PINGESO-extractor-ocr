@@ -3,7 +3,8 @@
   "private": true,
   "packageManager": "pnpm@10.13.1",
   "scripts": {
-    "codegen": "openapi-typescript contracts/openapi.yaml -o apps/web/src/api/generated/openapi.ts"
+    "openapi:generate": "cd apps/api && go run ./cmd/openapi",
+    "codegen": "pnpm openapi:generate && openapi-typescript contracts/openapi.yaml -o apps/web/src/api/generated/openapi.ts"
   },
   "devDependencies": {
     "lefthook": "2.1.10",

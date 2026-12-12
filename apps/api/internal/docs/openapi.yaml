@@ -1,476 +1,1602 @@
-openapi: 3.1.0
-info:
-  title: API Extractor OCR
-  description: Microservicio del Paquete de Trabajo 5 (Grupo 5) para la extracción óptica de caracteres (OCR) a partir de imágenes digitalizadas, con persistencia en PostgreSQL e integración con Bóveda Documental (PT7).
-  version: 1.1.0
-  contact:
-    name: Grupo 5 - PINGESO DAS
-
-servers:
-  - url: http://localhost:5151
-    description: Entorno de Desarrollo Local
-
-tags:
-  - name: Extracciones
-    description: Procesamiento OCR y consulta de resultados estructurados
-  - name: Salud
-    description: Verificaciones de liveness y readiness (Estándar DAS)
-
-# Autenticación por defecto: JWT en cabecera Bearer o en la cookie de sesión (HttpOnly, Secure, SameSite=Lax).
-security:
-  - bearerAuth: []
-  - cookieAuth: []
-
-paths:
-  /healthz:
-    get:
-      tags:
-        - Salud
-      summary: Liveness check
-      description: Retorna 200 si el proceso del servicio se encuentra vivo y aceptando solicitudes.
-      security: []
-      responses:
-        '200':
-          description: Servicio vivo
-          content:
-            text/plain:
-              schema:
-                type: string
-                example: "ok"
-
-  /readyz:
-    get:
-      tags:
-        - Salud
-      summary: Readiness check
-      description: Retorna 200 si la base de datos PostgreSQL está conectada y lista para operar.
-      security: []
-      responses:
-        '200':
-          description: Base de datos lista
-          content:
-            text/plain:
-              schema:
-                type: string
-                example: "ready"
-        '503':
-          description: Base de datos no disponible
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/ProblemDetails'
-
-  /api/v1/extracciones:
-    get:
-      tags:
-        - Extracciones
-      summary: Lista el historial de extracciones OCR
-      description: Retorna extracciones de la más reciente a la más antigua. Permite filtrar por estado y por rango de fechas, y paginar.
-      x-permiso: extracciones:leer
-      parameters:
-        - name: estado
-          in: query
-          description: Filtra por estado de procesamiento
-          required: false
-          schema:
-            type: string
-            enum: [procesando, completado, fallido]
-        - name: desde
-          in: query
-          description: Incluye extracciones creadas desde esta fecha-hora (RFC 3339, inclusive)
-          required: false
-          schema:
-            type: string
-            format: date-time
-            example: "2026-11-23T00:00:00Z"
-        - name: hasta
-          in: query
-          description: Incluye extracciones creadas hasta esta fecha-hora (RFC 3339, inclusive)
-          required: false
-          schema:
-            type: string
-            format: date-time
-            example: "2026-11-24T00:00:00Z"
-        - name: limite
-          in: query
-          description: Cantidad máxima de resultados
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: desplazamiento
-          in: query
-          description: Cantidad de resultados a omitir (paginación)
-          required: false
-          schema:
-            type: integer
-            minimum: 0
-            maximum: 1000000
-            default: 0
-      responses:
-        '200':
-          description: Lista de extracciones obtenida exitosamente
-          headers:
-            X-Request-Id:
-              $ref: '#/components/headers/XRequestId'
-          content:
-            application/json:
-              schema:
-                type: array
-                maxItems: 100
-                items:
-                  $ref: '#/components/schemas/ExtraccionResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
-    post:
-      tags:
-        - Extracciones
-      summary: Solicita una extracción OCR a partir de una imagen
-      description: |
-        Recibe una imagen digitalizada (campo `imagen`) o una referencia a un documento de la Bóveda
-        Documental (`documento_id`) y retorna el texto extraído. Se debe enviar al menos uno de los dos.
-
-        Cuando se envía `documento_id` el servicio descarga la imagen de la Bóveda (si no se adjuntó una)
-        y le envía el resultado; la extracción solo queda `completado` si la Bóveda confirma el envío.
-        En ese caso `Idempotency-Key` es obligatoria.
-      x-permiso: extracciones:operar
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                imagen:
-                  type: string
-                  format: binary
-                  description: Archivo de imagen (PNG, JPEG, TIFF, WEBP, máx 10 MB)
-                documento_id:
-                  type: string
-                  format: uuid
-                  description: Identificador UUID opcional del documento en Bóveda Documental (PT7)
-            encoding:
-              imagen:
-                contentType: image/png, image/jpeg, image/tiff, image/webp
-      responses:
-        '201':
-          description: Extracción realizada exitosamente (o repetición idempotente de una anterior)
-          headers:
-            Location:
-              description: URL de la extracción creada
-              schema:
-                type: string
-                example: "/api/v1/extracciones/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-            Idempotent-Replayed:
-              description: "`true` si la respuesta corresponde a una petición anterior con la misma Idempotency-Key"
-              schema:
-                type: string
-                enum: ["true"]
-            X-Request-Id:
-              $ref: '#/components/headers/XRequestId'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ExtraccionResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/PayloadTooLarge'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '502':
-          $ref: '#/components/responses/BadGateway'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-        '504':
-          $ref: '#/components/responses/GatewayTimeout'
-
-  /api/v1/extracciones/{id}:
-    get:
-      tags:
-        - Extracciones
-      summary: Obtiene el resultado de una extracción OCR por ID
-      x-permiso: extracciones:leer
-      parameters:
-        - $ref: '#/components/parameters/ExtraccionId'
-      responses:
-        '200':
-          description: Detalle de la extracción encontrado
-          headers:
-            X-Request-Id:
-              $ref: '#/components/headers/XRequestId'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ExtraccionResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
 components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: JWT emitido por el servicio de Identidad, validado contra AUTH_JWKS_URL.
-    cookieAuth:
-      type: apiKey
-      in: cookie
-      name: session
-      description: Cookie de sesión (HttpOnly, Secure, SameSite=Lax) con el mismo JWT.
-
-  headers:
-    XRequestId:
-      description: Identificador de correlación de la petición (se reutiliza el recibido si es válido).
-      schema:
-        type: string
-        maxLength: 64
-        example: "7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a"
-
-  parameters:
-    ExtraccionId:
-      name: id
-      in: path
-      required: true
-      description: Identificador UUID de la extracción
-      schema:
-        type: string
-        format: uuid
-        example: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-    IdempotencyKey:
-      name: Idempotency-Key
-      in: header
-      required: false
-      description: |
-        Clave que hace segura la repetición de la petición. Obligatoria cuando se envía `documento_id`
-        (la operación modifica datos en la Bóveda). Repetir la misma clave con la misma petición devuelve
-        la extracción original; con una petición distinta responde 422; mientras la primera sigue en
-        proceso responde 409.
-      schema:
-        type: string
-        minLength: 8
-        maxLength: 128
-        pattern: '^[A-Za-z0-9_.:-]+$'
-        example: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
-
   schemas:
-    ExtraccionResponse:
-      type: object
-      required:
-        - id
-        - estado
-        - texto_extraido
-        - bloques
-        - fecha_creacion
-      properties:
-        id:
-          type: string
-          format: uuid
-          example: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
-        documento_id:
-          type: [string, "null"]
-          format: uuid
-          example: "3fa85f64-5717-4562-b3fc-2c963f66afa6"
-        nombre_archivo:
-          type: string
-          maxLength: 255
-          example: "imagen_ejemplo.png"
-        estado:
-          type: string
-          enum: [procesando, completado, fallido]
-          example: "completado"
-        texto_extraido:
-          type: string
-          description: Texto consolidado obtenido por el motor OCR
-          example: "FACTURA ELECTRONICA 1234\nTOTAL A PAGAR 15990 CLP"
-        confianza_promedio:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 1
-          description: Porcentaje promedio de certeza (0.0 a 1.0)
-          example: 0.95
-        bloques:
-          type: array
-          description: Líneas de texto detectadas
-          items:
-            $ref: '#/components/schemas/BloqueTexto'
-        motivo_fallo:
-          type: [string, "null"]
-          description: Causa del fallo cuando el estado es `fallido`
-          example: "tiempo de procesamiento OCR agotado"
-        fecha_creacion:
-          type: string
-          format: date-time
-          description: Instante de creación en UTC
-          example: "2026-11-23T19:00:00Z"
-
     BloqueTexto:
-      type: object
+      additionalProperties: false
+      properties:
+        confianza:
+          description: Confianza del motor OCR entre 0 y 1.
+          examples:
+            - 0.98
+          format: double
+          maximum: 1
+          minimum: 0
+          type: number
+        linea:
+          description: Número de línea detectada.
+          examples:
+            - 1
+          format: int64
+          minimum: 1
+          type: integer
+        texto:
+          description: Texto reconocido en la línea.
+          examples:
+            - FACTURA N 1234
+          type: string
       required:
         - linea
         - texto
         - confianza
-      properties:
-        linea:
-          type: integer
-          minimum: 1
-          example: 1
-        texto:
-          type: string
-          example: "FACTURA ELECTRONICA 1234"
-        confianza:
-          type: number
-          format: float
-          minimum: 0
-          maximum: 1
-          example: 0.98
-
-    ErrorCampo:
       type: object
+    ErrorCampo:
+      additionalProperties: false
+      properties:
+        campo:
+          examples:
+            - estado
+          type: string
+        mensaje:
+          examples:
+            - debe ser procesando, completado o fallido
+          type: string
       required:
         - campo
         - mensaje
-      properties:
-        campo:
-          type: string
-          example: "estado"
-        mensaje:
-          type: string
-          example: "debe ser procesando, completado o fallido"
-
-    ProblemDetails:
       type: object
-      required:
-        - type
-        - title
-        - status
+    ErrorDetail:
+      additionalProperties: false
       properties:
-        type:
+        location:
+          description: Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'
           type: string
+        message:
+          description: Error message text
+          type: string
+        value:
+          description: The value at the given location
+      type: object
+    ErrorModel:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - http://localhost:5151/ErrorModel.json
           format: uri
-          example: "https://httpstatuses.io/400"
-        title:
+          readOnly: true
           type: string
-          example: "Solicitud inválida"
-        status:
-          type: integer
-          example: 400
         detail:
+          description: A human-readable explanation specific to this occurrence of the problem.
+          examples:
+            - Property foo is required but is missing.
           type: string
-          example: "El archivo enviado no posee un formato de imagen compatible."
-        instance:
-          type: string
-          example: "/api/v1/extracciones"
-        request_id:
-          type: string
-          description: Identificador de correlación, para buscar la petición en los logs
-          example: "7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a"
-        errores:
-          type: array
-          description: Errores de validación por campo (solo en 400)
+        errors:
+          description: Optional list of individual error details
           items:
-            $ref: '#/components/schemas/ErrorCampo'
-
-  responses:
-    BadRequest:
-      description: Solicitud mal formada o parámetros incorrectos (RFC 9457)
-      content:
-        application/problem+json:
+            $ref: "#/components/schemas/ErrorDetail"
+          type:
+            - array
+            - "null"
+        instance:
+          description: A URI reference that identifies the specific occurrence of the problem.
+          examples:
+            - https://example.com/error-log/abc123
+          format: uri
+          type: string
+        status:
+          description: HTTP status code
+          examples:
+            - 400
+          format: int64
+          type: integer
+        title:
+          description: A short, human-readable summary of the problem type. This value should not change between occurrences of the error.
+          examples:
+            - Bad Request
+          type: string
+        type:
+          default: about:blank
+          description: A URI reference to human-readable documentation for the error.
+          examples:
+            - https://example.com/errors/example
+          format: uri
+          type: string
+      type: object
+    ExtraccionResponse:
+      additionalProperties: false
+      properties:
+        bloques:
+          description: Líneas de texto detectadas.
+          items:
+            $ref: "#/components/schemas/BloqueTexto"
+          type:
+            - array
+            - "null"
+        confianza_promedio:
+          description: Confianza promedio del resultado OCR entre 0 y 1.
+          examples:
+            - 0.95
+          format: double
+          maximum: 1
+          minimum: 0
+          type: number
+        documento_id:
+          description: Identificador UUID opcional del documento en Bóveda.
+          examples:
+            - 3fa85f64-5717-4562-b3fc-2c963f66afa6
+          format: uuid
+          type: string
+        estado:
+          description: Estado actual de la extracción.
+          enum:
+            - procesando
+            - completado
+            - fallido
+          examples:
+            - completado
+          type: string
+        fecha_creacion:
+          description: Instante de creación en UTC.
+          examples:
+            - "2026-11-23T19:00:00Z"
+          format: date-time
+          type: string
+        id:
+          description: Identificador UUID de la extracción.
+          examples:
+            - 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+          format: uuid
+          type: string
+        motivo_fallo:
+          description: Causa del fallo cuando el estado es fallido.
+          examples:
+            - tiempo de procesamiento agotado
+          type: string
+        nombre_archivo:
+          description: Nombre seguro del archivo procesado.
+          examples:
+            - factura.png
+          maxLength: 255
+          type: string
+        texto_extraido:
+          description: Texto consolidado obtenido por el motor OCR.
+          examples:
+            - FACTURA N 1234
+          type: string
+      required:
+        - id
+        - nombre_archivo
+        - estado
+        - texto_extraido
+        - bloques
+        - fecha_creacion
+      type: object
+  securitySchemes:
+    bearerAuth:
+      bearerFormat: JWT
+      description: JWT validado contra AUTH_JWKS_URL.
+      scheme: bearer
+      type: http
+    cookieAuth:
+      description: Cookie de sesión con el JWT.
+      in: cookie
+      name: session
+      type: apiKey
+info:
+  contact:
+    name: Grupo 5 - PINGESO DAS
+  description: Microservicio del Paquete de Trabajo 5 (Grupo 5) para la extracción óptica de caracteres (OCR) a partir de imágenes digitalizadas, con persistencia en PostgreSQL e integración con Bóveda Documental (PT7).
+  title: API Extractor OCR
+  version: 1.1.0
+openapi: 3.1.0
+paths:
+  /api/v1/extracciones:
+    get:
+      description: Retorna extracciones recientes primero; permite filtrar, acotar por fechas y paginar.
+      operationId: listar-extracciones
+      parameters:
+        - description: Filtra por estado de procesamiento.
+          explode: false
+          in: query
+          name: estado
           schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    Unauthorized:
-      description: Falta el token o es inválido/expirado (RFC 9457)
-      content:
-        application/problem+json:
+            description: Filtra por estado de procesamiento.
+            enum:
+              - procesando
+              - completado
+              - fallido
+            type: string
+        - description: Fecha-hora RFC 3339 inicial, inclusive.
+          explode: false
+          in: query
+          name: desde
           schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    Forbidden:
-      description: El rol del usuario no tiene el permiso requerido (RFC 9457)
-      content:
-        application/problem+json:
+            description: Fecha-hora RFC 3339 inicial, inclusive.
+            format: date-time
+            type: string
+        - description: Fecha-hora RFC 3339 final, inclusive.
+          explode: false
+          in: query
+          name: hasta
           schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    NotFound:
-      description: Recurso no encontrado (RFC 9457)
-      content:
-        application/problem+json:
+            description: Fecha-hora RFC 3339 final, inclusive.
+            format: date-time
+            type: string
+        - description: Cantidad máxima de resultados.
+          explode: false
+          in: query
+          name: limite
           schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    Conflict:
-      description: Una petición con la misma Idempotency-Key aún se está procesando (RFC 9457)
-      content:
-        application/problem+json:
+            default: 50
+            description: Cantidad máxima de resultados.
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+        - description: Cantidad de resultados a omitir.
+          explode: false
+          in: query
+          name: desplazamiento
           schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    UnsupportedMediaType:
-      description: Formato de archivo de imagen no soportado (RFC 9457)
-      content:
-        application/problem+json:
+            default: 0
+            description: Cantidad de resultados a omitir.
+            format: int64
+            maximum: 1000000
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: false
+                  properties:
+                    bloques:
+                      description: Líneas de texto detectadas.
+                      items:
+                        $ref: "#/components/schemas/BloqueTexto"
+                      type:
+                        - array
+                        - "null"
+                    confianza_promedio:
+                      description: Confianza promedio del resultado OCR entre 0 y 1.
+                      examples:
+                        - 0.95
+                      format: double
+                      maximum: 1
+                      minimum: 0
+                      type: number
+                    documento_id:
+                      description: Identificador UUID opcional del documento en Bóveda.
+                      examples:
+                        - 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                      format: uuid
+                      type: string
+                    estado:
+                      description: Estado actual de la extracción.
+                      enum:
+                        - procesando
+                        - completado
+                        - fallido
+                      examples:
+                        - completado
+                      type: string
+                    fecha_creacion:
+                      description: Instante de creación en UTC.
+                      examples:
+                        - "2026-11-23T19:00:00Z"
+                      format: date-time
+                      type: string
+                    id:
+                      description: Identificador UUID de la extracción.
+                      examples:
+                        - 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                      format: uuid
+                      type: string
+                    motivo_fallo:
+                      description: Causa del fallo cuando el estado es fallido.
+                      examples:
+                        - tiempo de procesamiento agotado
+                      type: string
+                    nombre_archivo:
+                      description: Nombre seguro del archivo procesado.
+                      examples:
+                        - factura.png
+                      maxLength: 255
+                      type: string
+                    texto_extraido:
+                      description: Texto consolidado obtenido por el motor OCR.
+                      examples:
+                        - FACTURA N 1234
+                      type: string
+                  required:
+                    - id
+                    - nombre_archivo
+                    - estado
+                    - texto_extraido
+                    - bloques
+                    - fecha_creacion
+                  type: object
+                maxItems: 100
+                type: array
+          description: Lista de extracciones obtenida exitosamente
+          headers:
+            X-Request-Id:
+              description: Identificador de correlación de la petición.
+              schema:
+                maxLength: 64
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Solicitud inválida.
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Falta el token o es inválido/expiró.
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El rol no tiene el permiso requerido.
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El contenido no se puede procesar.
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Error interno del servidor.
+      summary: Lista el historial de extracciones OCR
+      tags:
+        - Extracciones
+      x-permiso: extracciones:leer
+    post:
+      description: Recibe una imagen o un documento_id. Idempotency-Key es obligatoria cuando se envía documento_id.
+      operationId: crear-extraccion
+      parameters:
+        - description: Obligatoria cuando se envía documento_id.
+          in: header
+          name: Idempotency-Key
           schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    PayloadTooLarge:
-      description: El archivo de imagen supera el límite permitido (máx 10 MB)
-      content:
-        application/problem+json:
+            description: Obligatoria cuando se envía documento_id.
+            maxLength: 128
+            minLength: 8
+            pattern: ^[A-Za-z0-9_.:-]+$
+            type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            encoding:
+              imagen:
+                contentType: image/png, image/jpeg, image/tiff, image/webp
+            schema:
+              anyOf:
+                - required:
+                    - imagen
+                - required:
+                    - documento_id
+              properties:
+                documento_id:
+                  description: UUID opcional del documento en Bóveda Documental.
+                  examples:
+                    - 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                  format: uuid
+                  type: string
+                imagen:
+                  contentMediaType: application/octet-stream
+                  description: Imagen PNG, JPEG, TIFF o WEBP, máximo 10 MiB.
+                  format: binary
+                  type: string
+              type: object
+        description: Imagen a procesar o referencia UUID a un documento de Bóveda Documental.
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  bloques:
+                    description: Líneas de texto detectadas.
+                    items:
+                      $ref: "#/components/schemas/BloqueTexto"
+                    type:
+                      - array
+                      - "null"
+                  confianza_promedio:
+                    description: Confianza promedio del resultado OCR entre 0 y 1.
+                    examples:
+                      - 0.95
+                    format: double
+                    maximum: 1
+                    minimum: 0
+                    type: number
+                  documento_id:
+                    description: Identificador UUID opcional del documento en Bóveda.
+                    examples:
+                      - 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                    format: uuid
+                    type: string
+                  estado:
+                    description: Estado actual de la extracción.
+                    enum:
+                      - procesando
+                      - completado
+                      - fallido
+                    examples:
+                      - completado
+                    type: string
+                  fecha_creacion:
+                    description: Instante de creación en UTC.
+                    examples:
+                      - "2026-11-23T19:00:00Z"
+                    format: date-time
+                    type: string
+                  id:
+                    description: Identificador UUID de la extracción.
+                    examples:
+                      - 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                    format: uuid
+                    type: string
+                  motivo_fallo:
+                    description: Causa del fallo cuando el estado es fallido.
+                    examples:
+                      - tiempo de procesamiento agotado
+                    type: string
+                  nombre_archivo:
+                    description: Nombre seguro del archivo procesado.
+                    examples:
+                      - factura.png
+                    maxLength: 255
+                    type: string
+                  texto_extraido:
+                    description: Texto consolidado obtenido por el motor OCR.
+                    examples:
+                      - FACTURA N 1234
+                    type: string
+                required:
+                  - id
+                  - nombre_archivo
+                  - estado
+                  - texto_extraido
+                  - bloques
+                  - fecha_creacion
+                type: object
+          description: Extracción realizada exitosamente o repetición idempotente.
+          headers:
+            Idempotent-Replayed:
+              schema:
+                type: string
+            Location:
+              schema:
+                type: string
+            X-Request-Id:
+              description: Identificador de correlación de la petición.
+              schema:
+                maxLength: 64
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Solicitud inválida.
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Falta el token o es inválido/expiró.
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El rol no tiene el permiso requerido.
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Conflicto de idempotencia.
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El archivo supera el tamaño permitido.
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Formato de archivo no soportado.
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El contenido no se puede procesar.
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Error interno del servidor.
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: La Bóveda respondió con un error inesperado.
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: La Bóveda o una dependencia no está disponible.
+        "504":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El procesamiento excedió el tiempo máximo.
+      summary: Solicita una extracción OCR
+      tags:
+        - Extracciones
+      x-permiso: extracciones:operar
+  /api/v1/extracciones/{id}:
+    get:
+      operationId: obtener-extraccion
+      parameters:
+        - description: Identificador UUID de la extracción.
+          example: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+          in: path
+          name: id
+          required: true
           schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    UnprocessableEntity:
-      description: Imagen corrupta o ilegible, o Idempotency-Key reutilizada con otra petición (RFC 9457)
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    InternalServerError:
-      description: Error interno del servidor o de base de datos (RFC 9457)
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    BadGateway:
-      description: La Bóveda Documental respondió con un error inesperado (RFC 9457)
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    ServiceUnavailable:
-      description: La Bóveda Documental no está disponible o no respondió a tiempo (RFC 9457)
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/ProblemDetails'
-    GatewayTimeout:
-      description: El procesamiento OCR excedió el tiempo máximo (RFC 9457)
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/ProblemDetails'
+            description: Identificador UUID de la extracción.
+            examples:
+              - 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+            format: uuid
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  bloques:
+                    description: Líneas de texto detectadas.
+                    items:
+                      $ref: "#/components/schemas/BloqueTexto"
+                    type:
+                      - array
+                      - "null"
+                  confianza_promedio:
+                    description: Confianza promedio del resultado OCR entre 0 y 1.
+                    examples:
+                      - 0.95
+                    format: double
+                    maximum: 1
+                    minimum: 0
+                    type: number
+                  documento_id:
+                    description: Identificador UUID opcional del documento en Bóveda.
+                    examples:
+                      - 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                    format: uuid
+                    type: string
+                  estado:
+                    description: Estado actual de la extracción.
+                    enum:
+                      - procesando
+                      - completado
+                      - fallido
+                    examples:
+                      - completado
+                    type: string
+                  fecha_creacion:
+                    description: Instante de creación en UTC.
+                    examples:
+                      - "2026-11-23T19:00:00Z"
+                    format: date-time
+                    type: string
+                  id:
+                    description: Identificador UUID de la extracción.
+                    examples:
+                      - 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                    format: uuid
+                    type: string
+                  motivo_fallo:
+                    description: Causa del fallo cuando el estado es fallido.
+                    examples:
+                      - tiempo de procesamiento agotado
+                    type: string
+                  nombre_archivo:
+                    description: Nombre seguro del archivo procesado.
+                    examples:
+                      - factura.png
+                    maxLength: 255
+                    type: string
+                  texto_extraido:
+                    description: Texto consolidado obtenido por el motor OCR.
+                    examples:
+                      - FACTURA N 1234
+                    type: string
+                required:
+                  - id
+                  - nombre_archivo
+                  - estado
+                  - texto_extraido
+                  - bloques
+                  - fecha_creacion
+                type: object
+          description: Detalle de la extracción encontrado
+          headers:
+            X-Request-Id:
+              description: Identificador de correlación de la petición.
+              schema:
+                maxLength: 64
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Solicitud inválida.
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Falta el token o es inválido/expiró.
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El rol no tiene el permiso requerido.
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Recurso no encontrado.
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: El contenido no se puede procesar.
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Error interno del servidor.
+      summary: Obtiene una extracción por UUID
+      tags:
+        - Extracciones
+      x-permiso: extracciones:leer
+  /healthz:
+    get:
+      operationId: salud-proceso
+      responses:
+        "200":
+          content:
+            text/plain:
+              schema:
+                examples:
+                  - ok
+                type: string
+          description: Servicio vivo.
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - {}
+      summary: Liveness check
+      tags:
+        - Salud
+  /readyz:
+    get:
+      operationId: salud-postgresql
+      responses:
+        "200":
+          content:
+            text/plain:
+              schema:
+                examples:
+                  - ready
+                type: string
+          description: Base de datos lista.
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                additionalProperties: false
+                properties:
+                  detail:
+                    examples:
+                      - El archivo enviado no posee un formato de imagen compatible.
+                    type: string
+                  errores:
+                    items:
+                      $ref: "#/components/schemas/ErrorCampo"
+                    type:
+                      - array
+                      - "null"
+                  instance:
+                    examples:
+                      - /api/v1/extracciones
+                    type: string
+                  request_id:
+                    examples:
+                      - 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+                    type: string
+                  status:
+                    examples:
+                      - 400
+                    format: int64
+                    type: integer
+                  title:
+                    examples:
+                      - Solicitud inválida
+                    type: string
+                  type:
+                    examples:
+                      - https://httpstatuses.io/400
+                    type: string
+                required:
+                  - type
+                  - title
+                  - status
+                type: object
+          description: Base de datos no disponible.
+      security:
+        - {}
+      summary: Readiness check de PostgreSQL
+      tags:
+        - Salud
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+servers:
+  - description: Entorno de desarrollo local
+    url: http://localhost:5151
+tags:
+  - description: Procesamiento OCR y consulta de resultados estructurados.
+    name: Extracciones
+  - description: Verificaciones de liveness y readiness.
+    name: Salud
