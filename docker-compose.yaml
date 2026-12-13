@@ -66,7 +66,7 @@ services:
     depends_on:
       - extractor-ocr-backend
   prism-pt7:
-    image: stoplight/prism:4
+    image: stoplight/prism:4@sha256:08dc16243047a3263beca814b544a5be81e9ec25ca5757cdc4170c84f7431355
     container_name: extractor_ocr_prism_pt7
     command:
       - mock
