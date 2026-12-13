@@ -10,6 +10,7 @@ env:
   TRIVY_VERSION: v0.76.1
   GOVULNCHECK_VERSION: v1.9.0
   OASDIFF_VERSION: v1.35.0
+  OAPI_CODEGEN_VERSION: v2.8.2
   DOCKLE_VERSION: v0.4.15
 
 jobs:
@@ -46,8 +47,16 @@ jobs:
           corepack enable
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm codegen
-          git diff --exit-code apps/web/src/api/generated/
-          diff contracts/openapi.yaml apps/api/internal/docs/openapi.yaml
+          git diff --exit-code contracts/openapi.yaml apps/api/internal/docs/openapi.yaml apps/web/src/api/generated/
+      - name: Cliente Go de Bóveda sincronizado
+        run: |
+          cd apps/api
+          go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${OAPI_CODEGEN_VERSION} \
+            --config=oapi-codegen-boveda.yaml \
+            ../../contracts/externos/boveda.yaml
+          cd ../..
+          git diff --exit-code -- apps/api/internal/boveda/generated/
+          test -z "$(git status --porcelain --untracked-files=all -- apps/api/internal/boveda/generated/)"
       - name: Verificar compatibilidad del contrato contra main
         run: |
           mkdir -p "$RUNNER_TEMP/oasdiff-bin"

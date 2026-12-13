@@ -1,9 +1,8 @@
-// Package boveda es el cliente HTTP de la Bóveda Documental.
-// Reenvía el JWT del usuario y el X-Request-Id, y siempre usa un timeout explícito.
+// Package boveda es el adaptador de dominio sobre el cliente HTTP generado de la Bóveda Documental.
+// Reenvía el JWT del usuario y el X-Request-Id, aplica timeout explícito y traduce errores HTTP a domain.
 package boveda
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,11 +11,11 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
 
+	bovedaclient "extractor-ocr/internal/boveda/generated"
 	"extractor-ocr/internal/domain"
 )
 
@@ -34,11 +33,12 @@ type Documento struct {
 	Nombre    string
 }
 
-// Cliente implementa Servicio sobre HTTP.
+// Cliente implementa Servicio delegando las llamadas HTTP al cliente generado por oapi-codegen.
 type Cliente struct {
 	Base     string
 	HTTP     *http.Client // debe tener Timeout explícito
 	MaxBytes int64
+	api      *bovedaclient.Client
 }
 
 var _ Servicio = (*Cliente)(nil)
@@ -47,7 +47,32 @@ var _ Servicio = (*Cliente)(nil)
 func NuevoCliente(base string, c *http.Client, maxBytes int64) *Cliente {
 	cc := *c
 	cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Cliente{Base: strings.TrimRight(base, "/"), HTTP: &cc, MaxBytes: maxBytes}
+	base = strings.TrimRight(base, "/")
+	api, _ := bovedaclient.NewClient(base, bovedaclient.WithHTTPClient(&cc))
+	return &Cliente{Base: base, HTTP: &cc, MaxBytes: maxBytes, api: api}
+}
+
+func (c *Cliente) clienteAPI() (*bovedaclient.Client, error) {
+	if c.api != nil {
+		return c.api, nil
+	}
+	var opts []bovedaclient.ClientOption
+	if c.HTTP != nil {
+		opts = append(opts, bovedaclient.WithHTTPClient(c.HTTP))
+	}
+	return bovedaclient.NewClient(strings.TrimRight(c.Base, "/"), opts...)
+}
+
+func editorActor(actor domain.Actor) bovedaclient.RequestEditorFn {
+	return func(_ context.Context, req *http.Request) error {
+		if actor.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+actor.Token)
+		}
+		if actor.RequestID != "" {
+			req.Header.Set("X-Request-Id", actor.RequestID)
+		}
+		return nil
+	}
 }
 
 // NoConfigurada se usa cuando BOVEDA_URL no está definida (solo dev/test).
@@ -65,27 +90,13 @@ func errNoConfigurada() error {
 	return domain.Nuevo(domain.TipoDependenciaNoDisponib, "La integración con la Bóveda Documental no está configurada.")
 }
 
-func (c *Cliente) peticion(ctx context.Context, metodo, ruta string, actor domain.Actor, cuerpo io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, metodo, c.Base+ruta, cuerpo)
-	if err != nil {
-		return nil, domain.Envolver(domain.TipoInterno, "No se pudo construir la petición a la Bóveda.", err)
-	}
-	if actor.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+actor.Token)
-	}
-	if actor.RequestID != "" {
-		req.Header.Set("X-Request-Id", actor.RequestID)
-	}
-	return req, nil
-}
-
 // Descargar implementa Servicio: GET /api/v1/documentos/{id}/contenido.
 func (c *Cliente) Descargar(ctx context.Context, actor domain.Actor, id uuid.UUID) (Documento, error) {
-	req, err := c.peticion(ctx, http.MethodGet, "/api/v1/documentos/"+url.PathEscape(id.String())+"/contenido", actor, nil)
+	api, err := c.clienteAPI()
 	if err != nil {
-		return Documento{}, err
+		return Documento{}, domain.Envolver(domain.TipoInterno, "No se pudo inicializar el cliente de la Bóveda.", err)
 	}
-	resp, err := c.HTTP.Do(req)
+	resp, err := api.DescargarDocumento(ctx, id, editorActor(actor))
 	if err != nil {
 		return Documento{}, errTransporte(err)
 	}
@@ -137,39 +148,35 @@ func (c *Cliente) Descargar(ctx context.Context, actor domain.Actor, id uuid.UUI
 	return Documento{Contenido: contenido, Nombre: nombre}, nil
 }
 
-type bloqueJSON struct {
-	Linea     int     `json:"linea"`
-	Texto     string  `json:"texto"`
-	Confianza float64 `json:"confianza"`
-}
-
-type resultadoJSON struct {
-	ExtraccionID      uuid.UUID    `json:"extraccion_id"`
-	TextoExtraido     string       `json:"texto_extraido"`
-	ConfianzaPromedio float64      `json:"confianza_promedio"`
-	Bloques           []bloqueJSON `json:"bloques"`
-}
-
 // EnviarResultado implementa Servicio: POST /api/v1/documentos/{id}/extraccion.
 func (c *Cliente) EnviarResultado(ctx context.Context, actor domain.Actor, id uuid.UUID, claveIdem string, e domain.Extraccion) error {
-	p := resultadoJSON{ExtraccionID: e.ID, TextoExtraido: e.TextoExtraido, Bloques: make([]bloqueJSON, 0, len(e.Bloques))}
+	api, err := c.clienteAPI()
+	if err != nil {
+		return domain.Envolver(domain.TipoInterno, "No se pudo inicializar el cliente de la Bóveda.", err)
+	}
+	payload := bovedaclient.AdjuntarResultadoExtraccionJSONRequestBody{
+		ExtraccionId:  e.ID,
+		TextoExtraido: e.TextoExtraido,
+		Bloques:       make([]bovedaclient.BloqueOCR, 0, len(e.Bloques)),
+	}
 	if e.ConfianzaPromedio != nil {
-		p.ConfianzaPromedio = *e.ConfianzaPromedio
+		payload.ConfianzaPromedio = *e.ConfianzaPromedio
 	}
 	for _, b := range e.Bloques {
-		p.Bloques = append(p.Bloques, bloqueJSON(b))
+		payload.Bloques = append(payload.Bloques, bovedaclient.BloqueOCR{
+			Linea:     b.Linea,
+			Texto:     b.Texto,
+			Confianza: b.Confianza,
+		})
 	}
-	body, err := json.Marshal(p)
-	if err != nil {
-		return domain.Envolver(domain.TipoInterno, "No se pudo serializar el resultado.", err)
+	params := &bovedaclient.AdjuntarResultadoExtraccionParams{
+		IdempotencyKey: claveIdem,
 	}
-	req, err := c.peticion(ctx, http.MethodPost, "/api/v1/documentos/"+url.PathEscape(id.String())+"/extraccion", actor, bytes.NewReader(body))
-	if err != nil {
-		return err
+	if actor.RequestID != "" {
+		reqID := actor.RequestID
+		params.XRequestId = &reqID
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", claveIdem)
-	resp, err := c.HTTP.Do(req)
+	resp, err := api.AdjuntarResultadoExtraccion(ctx, id, params, payload, editorActor(actor))
 	if err != nil {
 		return errTransporte(err)
 	}

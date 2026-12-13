@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/healthz": {
+    "/api/v1/extracciones": {
         parameters: {
             query?: never;
             header?: never;
@@ -12,29 +12,48 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Liveness check
-         * @description Retorna 200 si el proceso del servicio se encuentra vivo y aceptando solicitudes.
+         * Lista el historial de extracciones OCR
+         * @description Retorna extracciones recientes primero; permite filtrar, acotar por fechas y paginar.
          */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Servicio vivo */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "text/plain": string;
-                    };
-                };
-            };
+        get: operations["listar-extracciones"];
+        put?: never;
+        /**
+         * Solicita una extracción OCR
+         * @description Recibe una imagen o un documento_id. Idempotency-Key es obligatoria cuando se envía documento_id.
+         */
+        post: operations["crear-extraccion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extracciones/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
         };
+        /** Obtiene una extracción por UUID */
+        get: operations["obtener-extraccion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/healthz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Liveness check */
+        get: operations["salud-proceso"];
         put?: never;
         post?: never;
         delete?: never;
@@ -50,206 +69,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Readiness check
-         * @description Retorna 200 si la base de datos PostgreSQL está conectada y lista para operar.
-         */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Base de datos lista */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "text/plain": string;
-                    };
-                };
-                /** @description Base de datos no disponible */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/problem+json": components["schemas"]["ProblemDetails"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/extracciones": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Lista el historial de extracciones OCR
-         * @description Retorna extracciones de la más reciente a la más antigua. Permite filtrar por estado y por rango de fechas, y paginar.
-         */
-        get: {
-            parameters: {
-                query?: {
-                    /** @description Filtra por estado de procesamiento */
-                    estado?: "procesando" | "completado" | "fallido";
-                    /** @description Incluye extracciones creadas desde esta fecha-hora (RFC 3339, inclusive) */
-                    desde?: string;
-                    /** @description Incluye extracciones creadas hasta esta fecha-hora (RFC 3339, inclusive) */
-                    hasta?: string;
-                    /** @description Cantidad máxima de resultados */
-                    limite?: number;
-                    /** @description Cantidad de resultados a omitir (paginación) */
-                    desplazamiento?: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Lista de extracciones obtenida exitosamente */
-                200: {
-                    headers: {
-                        "X-Request-Id": components["headers"]["XRequestId"];
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ExtraccionResponse"][];
-                    };
-                };
-                400: components["responses"]["BadRequest"];
-                401: components["responses"]["Unauthorized"];
-                403: components["responses"]["Forbidden"];
-                500: components["responses"]["InternalServerError"];
-            };
-        };
-        put?: never;
-        /**
-         * Solicita una extracción OCR a partir de una imagen
-         * @description Recibe una imagen digitalizada (campo `imagen`) o una referencia a un documento de la Bóveda
-         *     Documental (`documento_id`) y retorna el texto extraído. Se debe enviar al menos uno de los dos.
-         *
-         *     Cuando se envía `documento_id` el servicio descarga la imagen de la Bóveda (si no se adjuntó una)
-         *     y le envía el resultado; la extracción solo queda `completado` si la Bóveda confirma el envío.
-         *     En ese caso `Idempotency-Key` es obligatoria.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: {
-                    /**
-                     * @description Clave que hace segura la repetición de la petición. Obligatoria cuando se envía `documento_id`
-                     *     (la operación modifica datos en la Bóveda). Repetir la misma clave con la misma petición devuelve
-                     *     la extracción original; con una petición distinta responde 422; mientras la primera sigue en
-                     *     proceso responde 409.
-                     */
-                    "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "multipart/form-data": {
-                        /**
-                         * Format: binary
-                         * @description Archivo de imagen (PNG, JPEG, TIFF, WEBP, máx 10 MB)
-                         */
-                        imagen?: string;
-                        /**
-                         * Format: uuid
-                         * @description Identificador UUID opcional del documento en Bóveda Documental (PT7)
-                         */
-                        documento_id?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Extracción realizada exitosamente (o repetición idempotente de una anterior) */
-                201: {
-                    headers: {
-                        /** @description URL de la extracción creada */
-                        Location?: string;
-                        /** @description `true` si la respuesta corresponde a una petición anterior con la misma Idempotency-Key */
-                        "Idempotent-Replayed"?: "true";
-                        "X-Request-Id": components["headers"]["XRequestId"];
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ExtraccionResponse"];
-                    };
-                };
-                400: components["responses"]["BadRequest"];
-                401: components["responses"]["Unauthorized"];
-                403: components["responses"]["Forbidden"];
-                409: components["responses"]["Conflict"];
-                413: components["responses"]["PayloadTooLarge"];
-                415: components["responses"]["UnsupportedMediaType"];
-                422: components["responses"]["UnprocessableEntity"];
-                500: components["responses"]["InternalServerError"];
-                502: components["responses"]["BadGateway"];
-                503: components["responses"]["ServiceUnavailable"];
-                504: components["responses"]["GatewayTimeout"];
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/extracciones/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Obtiene el resultado de una extracción OCR por ID */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    /** @description Identificador UUID de la extracción */
-                    id: components["parameters"]["ExtraccionId"];
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Detalle de la extracción encontrado */
-                200: {
-                    headers: {
-                        "X-Request-Id": components["headers"]["XRequestId"];
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ExtraccionResponse"];
-                    };
-                };
-                400: components["responses"]["BadRequest"];
-                401: components["responses"]["Unauthorized"];
-                403: components["responses"]["Forbidden"];
-                404: components["responses"]["NotFound"];
-                500: components["responses"]["InternalServerError"];
-            };
-        };
+        /** Readiness check de PostgreSQL */
+        get: operations["salud-postgresql"];
         put?: never;
         post?: never;
         delete?: never;
@@ -262,60 +83,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        ExtraccionResponse: {
-            /**
-             * Format: uuid
-             * @example 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
-             */
-            id: string;
-            /**
-             * Format: uuid
-             * @example 3fa85f64-5717-4562-b3fc-2c963f66afa6
-             */
-            documento_id?: string | null;
-            /** @example imagen_ejemplo.png */
-            nombre_archivo?: string;
-            /**
-             * @example completado
-             * @enum {string}
-             */
-            estado: "procesando" | "completado" | "fallido";
-            /**
-             * @description Texto consolidado obtenido por el motor OCR
-             * @example FACTURA ELECTRONICA 1234
-             *     TOTAL A PAGAR 15990 CLP
-             */
-            texto_extraido: string;
-            /**
-             * Format: float
-             * @description Porcentaje promedio de certeza (0.0 a 1.0)
-             * @example 0.95
-             */
-            confianza_promedio?: number;
-            /** @description Líneas de texto detectadas */
-            bloques: components["schemas"]["BloqueTexto"][];
-            /**
-             * @description Causa del fallo cuando el estado es `fallido`
-             * @example tiempo de procesamiento OCR agotado
-             */
-            motivo_fallo?: string | null;
-            /**
-             * Format: date-time
-             * @description Instante de creación en UTC
-             * @example 2026-11-23T19:00:00Z
-             */
-            fecha_creacion: string;
-        };
         BloqueTexto: {
-            /** @example 1 */
-            linea: number;
-            /** @example FACTURA ELECTRONICA 1234 */
-            texto: string;
             /**
-             * Format: float
+             * Format: double
+             * @description Confianza del motor OCR entre 0 y 1.
              * @example 0.98
              */
             confianza: number;
+            /**
+             * Format: int64
+             * @description Número de línea detectada.
+             * @example 1
+             */
+            linea: number;
+            /**
+             * @description Texto reconocido en la línea.
+             * @example FACTURA N 1234
+             */
+            texto: string;
         };
         ErrorCampo: {
             /** @example estado */
@@ -323,156 +108,1005 @@ export interface components {
             /** @example debe ser procesando, completado o fallido */
             mensaje: string;
         };
-        ProblemDetails: {
+        ErrorDetail: {
+            /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
+            location?: string;
+            /** @description Error message text */
+            message?: string;
+            /** @description The value at the given location */
+            value?: unknown;
+        };
+        ErrorModel: {
             /**
              * Format: uri
-             * @example https://httpstatuses.io/400
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:5151/ErrorModel.json
              */
-            type: string;
-            /** @example Solicitud inválida */
-            title: string;
-            /** @example 400 */
-            status: number;
-            /** @example El archivo enviado no posee un formato de imagen compatible. */
+            readonly $schema?: string;
+            /**
+             * @description A human-readable explanation specific to this occurrence of the problem.
+             * @example Property foo is required but is missing.
+             */
             detail?: string;
-            /** @example /api/v1/extracciones */
+            /** @description Optional list of individual error details */
+            errors?: components["schemas"]["ErrorDetail"][] | null;
+            /**
+             * Format: uri
+             * @description A URI reference that identifies the specific occurrence of the problem.
+             * @example https://example.com/error-log/abc123
+             */
             instance?: string;
             /**
-             * @description Identificador de correlación, para buscar la petición en los logs
-             * @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a
+             * Format: int64
+             * @description HTTP status code
+             * @example 400
              */
-            request_id?: string;
-            /** @description Errores de validación por campo (solo en 400) */
-            errores?: components["schemas"]["ErrorCampo"][];
+            status?: number;
+            /**
+             * @description A short, human-readable summary of the problem type. This value should not change between occurrences of the error.
+             * @example Bad Request
+             */
+            title?: string;
+            /**
+             * Format: uri
+             * @description A URI reference to human-readable documentation for the error.
+             * @default about:blank
+             * @example https://example.com/errors/example
+             */
+            type: string;
+        };
+        ExtraccionResponse: {
+            /** @description Líneas de texto detectadas. */
+            bloques: components["schemas"]["BloqueTexto"][] | null;
+            /**
+             * Format: double
+             * @description Confianza promedio del resultado OCR entre 0 y 1.
+             * @example 0.95
+             */
+            confianza_promedio?: number;
+            /**
+             * Format: uuid
+             * @description Identificador UUID opcional del documento en Bóveda.
+             * @example 3fa85f64-5717-4562-b3fc-2c963f66afa6
+             */
+            documento_id?: string;
+            /**
+             * @description Estado actual de la extracción.
+             * @example completado
+             * @enum {string}
+             */
+            estado: "procesando" | "completado" | "fallido";
+            /**
+             * Format: date-time
+             * @description Instante de creación en UTC.
+             * @example 2026-11-23T19:00:00Z
+             */
+            fecha_creacion: string;
+            /**
+             * Format: uuid
+             * @description Identificador UUID de la extracción.
+             * @example 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+             */
+            id: string;
+            /**
+             * @description Causa del fallo cuando el estado es fallido.
+             * @example tiempo de procesamiento agotado
+             */
+            motivo_fallo?: string;
+            /**
+             * @description Nombre seguro del archivo procesado.
+             * @example factura.png
+             */
+            nombre_archivo: string;
+            /**
+             * @description Texto consolidado obtenido por el motor OCR.
+             * @example FACTURA N 1234
+             */
+            texto_extraido: string;
         };
     };
-    responses: {
-        /** @description Solicitud mal formada o parámetros incorrectos (RFC 9457) */
-        BadRequest: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description Falta el token o es inválido/expirado (RFC 9457) */
-        Unauthorized: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description El rol del usuario no tiene el permiso requerido (RFC 9457) */
-        Forbidden: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description Recurso no encontrado (RFC 9457) */
-        NotFound: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description Una petición con la misma Idempotency-Key aún se está procesando (RFC 9457) */
-        Conflict: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description Formato de archivo de imagen no soportado (RFC 9457) */
-        UnsupportedMediaType: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description El archivo de imagen supera el límite permitido (máx 10 MB) */
-        PayloadTooLarge: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description Imagen corrupta o ilegible, o Idempotency-Key reutilizada con otra petición (RFC 9457) */
-        UnprocessableEntity: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description Error interno del servidor o de base de datos (RFC 9457) */
-        InternalServerError: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description La Bóveda Documental respondió con un error inesperado (RFC 9457) */
-        BadGateway: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description La Bóveda Documental no está disponible o no respondió a tiempo (RFC 9457) */
-        ServiceUnavailable: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-        /** @description El procesamiento OCR excedió el tiempo máximo (RFC 9457) */
-        GatewayTimeout: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["ProblemDetails"];
-            };
-        };
-    };
-    parameters: {
-        /** @description Identificador UUID de la extracción */
-        ExtraccionId: string;
-        /**
-         * @description Clave que hace segura la repetición de la petición. Obligatoria cuando se envía `documento_id`
-         *     (la operación modifica datos en la Bóveda). Repetir la misma clave con la misma petición devuelve
-         *     la extracción original; con una petición distinta responde 422; mientras la primera sigue en
-         *     proceso responde 409.
-         */
-        IdempotencyKey: string;
-    };
+    responses: never;
+    parameters: never;
     requestBodies: never;
-    headers: {
-        /** @description Identificador de correlación de la petición (se reutiliza el recibido si es válido). */
-        XRequestId: string;
-    };
+    headers: never;
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    "listar-extracciones": {
+        parameters: {
+            query?: {
+                /** @description Filtra por estado de procesamiento. */
+                estado?: "procesando" | "completado" | "fallido";
+                /** @description Fecha-hora RFC 3339 inicial, inclusive. */
+                desde?: string;
+                /** @description Fecha-hora RFC 3339 final, inclusive. */
+                hasta?: string;
+                /** @description Cantidad máxima de resultados. */
+                limite?: number;
+                /** @description Cantidad de resultados a omitir. */
+                desplazamiento?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lista de extracciones obtenida exitosamente */
+            200: {
+                headers: {
+                    /** @description Identificador de correlación de la petición. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Líneas de texto detectadas. */
+                        bloques: components["schemas"]["BloqueTexto"][] | null;
+                        /**
+                         * Format: double
+                         * @description Confianza promedio del resultado OCR entre 0 y 1.
+                         * @example 0.95
+                         */
+                        confianza_promedio?: number;
+                        /**
+                         * Format: uuid
+                         * @description Identificador UUID opcional del documento en Bóveda.
+                         * @example 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                         */
+                        documento_id?: string;
+                        /**
+                         * @description Estado actual de la extracción.
+                         * @example completado
+                         * @enum {string}
+                         */
+                        estado: "procesando" | "completado" | "fallido";
+                        /**
+                         * Format: date-time
+                         * @description Instante de creación en UTC.
+                         * @example 2026-11-23T19:00:00Z
+                         */
+                        fecha_creacion: string;
+                        /**
+                         * Format: uuid
+                         * @description Identificador UUID de la extracción.
+                         * @example 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                         */
+                        id: string;
+                        /**
+                         * @description Causa del fallo cuando el estado es fallido.
+                         * @example tiempo de procesamiento agotado
+                         */
+                        motivo_fallo?: string;
+                        /**
+                         * @description Nombre seguro del archivo procesado.
+                         * @example factura.png
+                         */
+                        nombre_archivo: string;
+                        /**
+                         * @description Texto consolidado obtenido por el motor OCR.
+                         * @example FACTURA N 1234
+                         */
+                        texto_extraido: string;
+                    }[];
+                };
+            };
+            /** @description Solicitud inválida. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Falta el token o es inválido/expiró. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El rol no tiene el permiso requerido. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El contenido no se puede procesar. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Error interno del servidor. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+        };
+    };
+    "crear-extraccion": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Obligatoria cuando se envía documento_id. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Imagen a procesar o referencia UUID a un documento de Bóveda Documental. */
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: uuid
+                     * @description UUID opcional del documento en Bóveda Documental.
+                     * @example 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                     */
+                    documento_id?: string;
+                    /**
+                     * Format: binary
+                     * @description Imagen PNG, JPEG, TIFF o WEBP, máximo 10 MiB.
+                     */
+                    imagen?: string;
+                } | unknown | unknown;
+            };
+        };
+        responses: {
+            /** @description Extracción realizada exitosamente o repetición idempotente. */
+            201: {
+                headers: {
+                    "Idempotent-Replayed"?: string;
+                    Location?: string;
+                    /** @description Identificador de correlación de la petición. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Líneas de texto detectadas. */
+                        bloques: components["schemas"]["BloqueTexto"][] | null;
+                        /**
+                         * Format: double
+                         * @description Confianza promedio del resultado OCR entre 0 y 1.
+                         * @example 0.95
+                         */
+                        confianza_promedio?: number;
+                        /**
+                         * Format: uuid
+                         * @description Identificador UUID opcional del documento en Bóveda.
+                         * @example 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                         */
+                        documento_id?: string;
+                        /**
+                         * @description Estado actual de la extracción.
+                         * @example completado
+                         * @enum {string}
+                         */
+                        estado: "procesando" | "completado" | "fallido";
+                        /**
+                         * Format: date-time
+                         * @description Instante de creación en UTC.
+                         * @example 2026-11-23T19:00:00Z
+                         */
+                        fecha_creacion: string;
+                        /**
+                         * Format: uuid
+                         * @description Identificador UUID de la extracción.
+                         * @example 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                         */
+                        id: string;
+                        /**
+                         * @description Causa del fallo cuando el estado es fallido.
+                         * @example tiempo de procesamiento agotado
+                         */
+                        motivo_fallo?: string;
+                        /**
+                         * @description Nombre seguro del archivo procesado.
+                         * @example factura.png
+                         */
+                        nombre_archivo: string;
+                        /**
+                         * @description Texto consolidado obtenido por el motor OCR.
+                         * @example FACTURA N 1234
+                         */
+                        texto_extraido: string;
+                    };
+                };
+            };
+            /** @description Solicitud inválida. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Falta el token o es inválido/expiró. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El rol no tiene el permiso requerido. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Conflicto de idempotencia. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El archivo supera el tamaño permitido. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Formato de archivo no soportado. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El contenido no se puede procesar. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Error interno del servidor. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description La Bóveda respondió con un error inesperado. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description La Bóveda o una dependencia no está disponible. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El procesamiento excedió el tiempo máximo. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+        };
+    };
+    "obtener-extraccion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description Identificador UUID de la extracción.
+                 * @example 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detalle de la extracción encontrado */
+            200: {
+                headers: {
+                    /** @description Identificador de correlación de la petición. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Líneas de texto detectadas. */
+                        bloques: components["schemas"]["BloqueTexto"][] | null;
+                        /**
+                         * Format: double
+                         * @description Confianza promedio del resultado OCR entre 0 y 1.
+                         * @example 0.95
+                         */
+                        confianza_promedio?: number;
+                        /**
+                         * Format: uuid
+                         * @description Identificador UUID opcional del documento en Bóveda.
+                         * @example 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                         */
+                        documento_id?: string;
+                        /**
+                         * @description Estado actual de la extracción.
+                         * @example completado
+                         * @enum {string}
+                         */
+                        estado: "procesando" | "completado" | "fallido";
+                        /**
+                         * Format: date-time
+                         * @description Instante de creación en UTC.
+                         * @example 2026-11-23T19:00:00Z
+                         */
+                        fecha_creacion: string;
+                        /**
+                         * Format: uuid
+                         * @description Identificador UUID de la extracción.
+                         * @example 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                         */
+                        id: string;
+                        /**
+                         * @description Causa del fallo cuando el estado es fallido.
+                         * @example tiempo de procesamiento agotado
+                         */
+                        motivo_fallo?: string;
+                        /**
+                         * @description Nombre seguro del archivo procesado.
+                         * @example factura.png
+                         */
+                        nombre_archivo: string;
+                        /**
+                         * @description Texto consolidado obtenido por el motor OCR.
+                         * @example FACTURA N 1234
+                         */
+                        texto_extraido: string;
+                    };
+                };
+            };
+            /** @description Solicitud inválida. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Falta el token o es inválido/expiró. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El rol no tiene el permiso requerido. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Recurso no encontrado. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description El contenido no se puede procesar. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+            /** @description Error interno del servidor. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+        };
+    };
+    "salud-proceso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Servicio vivo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "salud-postgresql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Base de datos lista. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Base de datos no disponible. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @example El archivo enviado no posee un formato de imagen compatible. */
+                        detail?: string;
+                        errores?: components["schemas"]["ErrorCampo"][] | null;
+                        /** @example /api/v1/extracciones */
+                        instance?: string;
+                        /** @example 7d0c1d52-3c8d-4f5e-9a55-0d5b9f6b6f0a */
+                        request_id?: string;
+                        /**
+                         * Format: int64
+                         * @example 400
+                         */
+                        status: number;
+                        /** @example Solicitud inválida */
+                        title: string;
+                        /** @example https://httpstatuses.io/400 */
+                        type: string;
+                    };
+                };
+            };
+        };
+    };
+}
