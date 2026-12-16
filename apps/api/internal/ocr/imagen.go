@@ -40,6 +40,10 @@ func TipoMIME(b []byte) string {
 	return ""
 }
 
+func errCorrupta(causa error) error {
+	return domain.Envolver(domain.TipoNoProcesable, "La imagen está corrupta o incompleta.", causa)
+}
+
 // Preparar valida la firma, la integridad y las dimensiones, y re-codifica a PNG.
 //   - Vacía o corrupta: TipoNoProcesable (422).
 //   - Formato distinto de PNG/JPEG/TIFF/WEBP: TipoFormatoNoSoportado (415).
@@ -53,14 +57,14 @@ func Preparar(b []byte) (Imagen, error) {
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil {
-		return Imagen{}, domain.Envolver(domain.TipoNoProcesable, "La imagen está corrupta o incompleta.", err)
+		return Imagen{}, errCorrupta(err)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > MaxPixeles {
 		return Imagen{}, domain.Nuevo(domain.TipoNoProcesable, "Las dimensiones de la imagen exceden el máximo permitido (25 megapíxeles).")
 	}
 	img, _, err := image.Decode(bytes.NewReader(b))
 	if err != nil {
-		return Imagen{}, domain.Envolver(domain.TipoNoProcesable, "La imagen está corrupta o incompleta.", err)
+		return Imagen{}, errCorrupta(err)
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {

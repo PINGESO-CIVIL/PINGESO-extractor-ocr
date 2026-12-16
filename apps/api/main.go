@@ -24,7 +24,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(healthcheck(os.Getenv("API_PORT")))
 	}
-	os.Exit(run(os.Getenv))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	code := run(ctx, os.Getenv)
+	stop()
+	os.Exit(code)
 }
 
 func nuevoLogger(nivel string) *slog.Logger {
@@ -33,7 +36,8 @@ func nuevoLogger(nivel string) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lv}))
 }
 
-func run(getenv func(string) string) int {
+// run arranca el servicio y bloquea hasta que ctx se cancela o el servidor falla.
+func run(ctx context.Context, getenv func(string) string) int {
 	cfg, err := config.Load(getenv, version)
 	if err != nil {
 		// Los errores de configuración no contienen valores secretos, solo nombres de variables.
@@ -41,9 +45,6 @@ func run(getenv func(string) string) int {
 		return 2
 	}
 	log := nuevoLogger(cfg.LogLevel).With("servicio", app.NombreServicio, "version", cfg.Version)
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	a, err := app.Nueva(ctx, cfg, log)
 	if err != nil {
@@ -90,12 +91,17 @@ func run(getenv func(string) string) int {
 	return 0
 }
 
-func healthcheck(port string) int {
+// urlSalud es la dirección del /healthz local; sin puerto usa el 8080 por defecto.
+func urlSalud(port string) string {
 	if port == "" {
 		port = "8080"
 	}
+	return "http://127.0.0.1:" + port + "/healthz"
+}
+
+func healthcheck(port string) int {
 	c := http.Client{Timeout: 2 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + port + "/healthz")
+	resp, err := c.Get(urlSalud(port))
 	if err != nil {
 		return 1
 	}
