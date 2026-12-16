@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 	"unicode"
@@ -224,7 +224,7 @@ func huellaPeticion(bruto []byte, doc *uuid.UUID, nombre string) string {
 // nombreSeguro deja solo el nombre base, sin caracteres de control, de hasta 255 caracteres.
 func nombreSeguro(n string) string {
 	n = strings.ReplaceAll(n, "\\", "/")
-	n = filepath.Base(n)
+	n = path.Base(n)
 	n = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
