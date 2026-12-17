@@ -243,7 +243,7 @@ func iniciarBinarioReal(t *testing.T, dbURL, jwksURL, bovedaURL string) string {
 	if coverDir != "" {
 		args = append(args, "-cover")
 	}
-	args = append(args, "-o", bin, "..")
+	args = append(args, "-o", bin, "../cmd/api")
 	build := exec.Command("go", args...)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build binario real: %v\n%s", err, out)

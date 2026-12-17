@@ -1,8 +1,14 @@
 pre-commit:
   parallel: true
   commands:
+    format:
+      glob: '*.{js,ts,jsx,tsx,vue,json,css,md,yml,yaml}'
+      run: pnpm exec prettier --write --ignore-unknown {staged_files}
+      stage_fixed: true
+    lint:
+      run: pnpm exec oxlint --deny-warnings
     go-fmt:
-      glob: "*.go"
+      glob: '*.go'
       run: bash apps/api/scripts/check-go.sh
     secretos:
       run: gitleaks protect --staged --redact --no-banner

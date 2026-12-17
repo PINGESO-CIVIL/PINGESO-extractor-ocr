@@ -4,11 +4,14 @@
   "packageManager": "pnpm@10.13.1",
   "scripts": {
     "openapi:generate": "cd apps/api && go run ./cmd/openapi",
-    "codegen": "pnpm openapi:generate && openapi-typescript contracts/openapi.yaml -o apps/web/src/api/generated/openapi.ts"
+    "codegen": "pnpm openapi:generate && openapi-typescript contracts/openapi.yaml -o apps/web/src/api/generated/openapi.ts",
+    "lint": "oxlint --deny-warnings",
+    "verify": "pnpm lint && pnpm --filter frontend build"
   },
   "devDependencies": {
     "lefthook": "2.1.10",
     "openapi-typescript": "7.13.0",
+    "oxlint": "1.75.0",
     "prettier": "3.9.6",
     "prettier-plugin-tailwindcss": "0.8.1"
   }
