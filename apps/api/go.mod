@@ -6,11 +6,11 @@ toolchain go1.26.12
 
 require (
 	github.com/danielgtaylor/huma/v2 v2.34.1
-	github.com/golang-jwt/jwt/v5 v5.3.0
+	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/oapi-codegen/runtime v1.10.0
-	github.com/pressly/goose/v3 v3.26.0
+	github.com/pressly/goose/v3 v3.24.1
 	golang.org/x/image v0.45.0
 )
 

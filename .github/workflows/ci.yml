@@ -33,8 +33,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22 }
+        with: { node-version-file: .nvmrc, cache: pnpm }
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: apps/api/go.mod
@@ -44,7 +45,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa
       - name: Contrato sincronizado (tipos TS y copia embebida en la API)
         run: |
-          corepack enable
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm codegen
           git diff --exit-code contracts/openapi.yaml apps/api/internal/docs/openapi.yaml apps/web/src/api/generated/
@@ -67,7 +67,7 @@ jobs:
           "$RUNNER_TEMP/oasdiff-bin/oasdiff" breaking "$RUNNER_TEMP/openapi-main.yaml" contracts/openapi.yaml
       - name: Código sqlc sin desfase
         run: |
-          docker run --rm -v "$PWD/apps/api:/src" -w /src sqlc/sqlc:1.30.0 generate
+          docker run --rm -v "$PWD/apps/api:/src" -w /src sqlc/sqlc:1.29.0 generate
           git diff --exit-code apps/api/internal/repository/
       - name: Ejecutar pruebas y generar cobertura
         env:
@@ -149,6 +149,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build --pull -f apps/api/Dockerfile --build-arg VERSION=${GITHUB_SHA::7} -t api:ci .
+      - run: docker build --pull -f apps/api/Dockerfile.migrate -t migrate:ci .
       - run: docker build --pull -f apps/web/Dockerfile -t web:ci .
       - run: mkdir -p trivy-reports
       - uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
@@ -160,6 +161,17 @@ jobs:
             ignore-unfixed: true,
             format: json,
             output: trivy-reports/api-image-report.json,
+            exit-code: '1',
+          }
+      - uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          {
+            version: '${{ env.TRIVY_VERSION }}',
+            image-ref: migrate:ci,
+            severity: 'HIGH,CRITICAL',
+            ignore-unfixed: true,
+            format: json,
+            output: trivy-reports/migrate-image-report.json,
             exit-code: '1',
           }
       - uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0

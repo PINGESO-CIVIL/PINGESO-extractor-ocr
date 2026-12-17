@@ -1,6 +1,9 @@
 {
   "name": "extractor-ocr",
   "private": true,
+  "engines": {
+    "node": "22.22.0"
+  },
   "packageManager": "pnpm@10.13.1",
   "scripts": {
     "openapi:generate": "cd apps/api && go run ./cmd/openapi",
