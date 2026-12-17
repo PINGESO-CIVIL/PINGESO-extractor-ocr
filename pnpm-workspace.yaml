@@ -1,2 +1,5 @@
 packages:
-  - "apps/web"
+  - 'apps/web'
+
+catalog:
+  vite: 8.1.5

@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1.7
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS build
+
+WORKDIR /src
+COPY apps/api/go.mod apps/api/go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY apps/api/ ./
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -buildvcs=false -trimpath -ldflags="-s -w" \
+    -o /out/migrate ./cmd/migrate
+
+FROM alpine:3.23.7@sha256:ff7f0c727dd796aa36787bfcd9a64bf35a6ce72a73451b3359fde849b6703d63
+RUN apk upgrade --no-cache && \
+    adduser -S -D -H -u 10001 -s /sbin/nologin app
+WORKDIR /app
+COPY --from=build --chown=app /out/migrate /app/migrate
+
+USER app
+ENTRYPOINT ["/app/migrate"]

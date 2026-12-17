@@ -12,21 +12,16 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -buildvcs=false -trimpath \
     -ldflags="-s -w -X main.version=$VERSION" \
-    -o /out/extractor-ocr . && \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -buildvcs=false -trimpath -ldflags="-s -w" \
-    -o /out/migrate ./cmd/migrate
+    -o /out/extractor-ocr ./cmd/api
 
 # El OCR usa el binario de Tesseract, por eso el runtime ya no es distroless.
-# TODO: fijar el digest con `docker buildx imagetools inspect alpine:3.23` (como en la etapa build).
-FROM alpine:3.23
+FROM alpine:3.23.7@sha256:ff7f0c727dd796aa36787bfcd9a64bf35a6ce72a73451b3359fde849b6703d63
 # hadolint ignore=DL3018
 RUN apk upgrade --no-cache && \
     apk add --no-cache tesseract-ocr tesseract-ocr-data-eng tesseract-ocr-data-spa && \
     adduser -S -D -H -u 10001 -s /sbin/nologin app
 WORKDIR /app
 COPY --from=build --chown=app /out/extractor-ocr /app/extractor-ocr
-COPY --from=build --chown=app /out/migrate /app/migrate
 
 USER app
 EXPOSE 8080

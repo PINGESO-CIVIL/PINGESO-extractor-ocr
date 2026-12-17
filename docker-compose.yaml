@@ -9,11 +9,11 @@ services:
       - POSTGRES_PASSWORD=postgres
       - POSTGRES_DB=extractor_ocr
     ports:
-      - "127.0.0.1:5433:5432"
+      - '127.0.0.1:5433:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d extractor_ocr"]
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d extractor_ocr']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -21,16 +21,15 @@ services:
   extractor-ocr-migrate:
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
+      dockerfile: apps/api/Dockerfile.migrate
     image: extractor-ocr-migrate:local
     container_name: extractor_ocr_migrate
-    entrypoint: ["/app/migrate"]
     environment:
       - DATABASE_URL=postgres://postgres:postgres@extractor-ocr-db:5432/extractor_ocr?sslmode=disable
     depends_on:
       extractor-ocr-db:
         condition: service_healthy
-    restart: "no"
+    restart: 'no'
 
   extractor-ocr-backend:
     build:
@@ -39,7 +38,7 @@ services:
     image: extractor-ocr-api:local
     container_name: extractor_ocr_api
     ports:
-      - "127.0.0.1:5151:8080"
+      - '127.0.0.1:5151:8080'
     environment:
       - API_PORT=8080
       - API_ENV=dev
@@ -62,7 +61,7 @@ services:
       dockerfile: apps/web/Dockerfile
     container_name: extractor_ocr_web
     ports:
-      - "127.0.0.1:5150:8080"
+      - '127.0.0.1:5150:8080'
     depends_on:
       - extractor-ocr-backend
   prism-pt7:
@@ -76,7 +75,7 @@ services:
     volumes:
       - ./contracts/externos/boveda.yaml:/tmp/boveda.yaml:ro
     ports:
-      - "127.0.0.1:4010:4010"
+      - '127.0.0.1:4010:4010'
 
 volumes:
   postgres_data:
