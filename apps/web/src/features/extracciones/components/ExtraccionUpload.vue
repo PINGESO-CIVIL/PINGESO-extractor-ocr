@@ -14,7 +14,11 @@ const error = ref('')
 
 let clave = ''
 
-const tiposPermitidos = ['image/png', 'image/jpeg', 'image/tiff', 'image/webp']
+const tiposPermitidos = [ 'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/tiff',
+  'image/webp']
 
 function seleccionarArchivo(event) {
   archivo.value = event.target.files[0] || null
@@ -74,7 +78,7 @@ function enviar() {
       <input
         id="imagen"
         type="file"
-        accept=".png,.jpg,.jpeg,.tiff,.tif,.webp"
+        accept=".pdf,application/pdf,.png,image/png,.jpg,.jpeg,image/jpeg,.tiff,.tif,image/tiff,.webp,image/webp"
         :disabled="deshabilitado"
         @change="seleccionarArchivo"
       />
